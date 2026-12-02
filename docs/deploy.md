@@ -5,12 +5,13 @@ Secrets live only in GitHub Actions secrets and the Render dashboard, never in t
 
 ## 1. Database (Neon)
 
-1. GitHub → Settings → Secrets and variables → Actions → New repository secret:
-   `APP_ROLE_PASSWORD` = the `app` role password (the same one used in Render's `DATABASE_URL`).
+1. The `app` role's password is managed through the Neon API (Branch → Roles → `app` →
+   reset password), and the returned value goes straight into Render's `DATABASE_URL`.
+   Optionally, a GitHub secret `APP_ROLE_PASSWORD` makes db-setup set the password instead.
 2. GitHub → Actions → **db-setup** → Run workflow (branch `main`). It runs, in order:
-   `alembic upgrade head`, `scripts/create_app_role.py` (role `app`, grants, password reset to
-   the secret), `scripts/load_master_data.py` (synthetic vendors, POs, contracts). Every step is
-   idempotent: run it again after any merge that adds a migration.
+   `alembic upgrade head`, `scripts/create_app_role.py` (role `app` and its grants; the password
+   only when `APP_ROLE_PASSWORD` is set), `scripts/load_master_data.py` (synthetic vendors, POs,
+   contracts). Every step is idempotent: run it again after any merge that adds a migration.
 
 ## 2. Demo token
 
@@ -34,7 +35,7 @@ Python (any OS): see the command in `.env.example` next to `DEMO_TOKEN_HASHES`.
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | Neon connection string with user `app` and `APP_ROLE_PASSWORD` (`postgresql://app:…@…neon.tech/…?sslmode=require`) |
+| `DATABASE_URL` | Neon connection string with user `app` and its password (`postgresql://app:…@<endpoint>.neon.tech/neondb?sslmode=require`, direct host, not `-pooler`) |
 | `GEMINI_API_KEY` | the Gemini key |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Langfuse project keys |
 | `LANGFUSE_HOST` | `https://cloud.langfuse.com` (EU) |

@@ -17,11 +17,21 @@ def _grants_on(table: str, statements: list[str]) -> list[str]:
     return [s for s in statements if s.startswith("GRANT ") and f' ON "{table}" ' in s]
 
 
-def test_main_requires_both_env_vars(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_requires_the_owner_url(monkeypatch: pytest.MonkeyPatch) -> None:
     module = load_script("create_app_role")
     monkeypatch.delenv("OWNER_DATABASE_URL", raising=False)
-    monkeypatch.delenv("APP_ROLE_PASSWORD", raising=False)
+    monkeypatch.setenv("APP_ROLE_PASSWORD", "x")
     assert module.main() == 2
+
+
+@pytest.mark.parametrize("password", [None, ""])
+def test_without_a_password_the_current_one_is_kept(password: str | None) -> None:
+    module = load_script("create_app_role")
+    text = " ".join(s.as_string() for s in module.build_statements(password))
+    assert "PASSWORD" not in text.upper()
+    assert 'ALTER ROLE "app" WITH LOGIN NOINHERIT' in text
+    # The grants are still refreshed.
+    assert 'GRANT SELECT, INSERT ON "audit_events" TO "app"' in text
 
 
 def test_libpq_url_drops_the_sqlalchemy_driver_name() -> None:
