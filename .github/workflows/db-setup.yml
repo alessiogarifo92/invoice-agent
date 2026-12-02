@@ -6,8 +6,9 @@ name: db-setup
 #
 # Secrets (repository → Settings → Secrets and variables → Actions):
 #   NEON_OWNER_DATABASE_URL  owner connection string (already set)
-#   APP_ROLE_PASSWORD        password of the `app` role; must match the one inside Render's
-#                            DATABASE_URL, because this run sets the role's password to it
+#   APP_ROLE_PASSWORD        optional. When set, the `app` role's password is set to it (it must
+#                            then match Render's DATABASE_URL). When unset, the current password
+#                            is kept: it is managed through the Neon API (see docs/deploy.md).
 on:
   workflow_dispatch:
 
@@ -36,7 +37,6 @@ jobs:
       - name: Check secrets are set
         run: |
           test -n "$OWNER_DATABASE_URL" || { echo "NEON_OWNER_DATABASE_URL is missing"; exit 1; }
-          test -n "$APP_ROLE_PASSWORD" || { echo "APP_ROLE_PASSWORD is missing"; exit 1; }
       - name: Migrations
         working-directory: backend
         run: uv run alembic upgrade head
