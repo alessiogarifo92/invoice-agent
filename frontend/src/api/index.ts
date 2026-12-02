@@ -1,4 +1,6 @@
 import { createApi } from "./client";
+import { resolveApiUrl } from "./config";
 
-// Build-time API origin (the Render URL in production); the compose stack's API otherwise.
-export const api = createApi(import.meta.env.VITE_API_URL ?? "http://localhost:8000");
+// Runtime config from /config.js (the container image) first, else the build-time API origin
+// (the Render URL on Pages), else the compose stack's API.
+export const api = createApi(resolveApiUrl(window.__APP_CONFIG__, import.meta.env.VITE_API_URL));

@@ -1,0 +1,119 @@
+name: images
+
+# K1: the container images. One image runs both the API and the standalone worker (only the
+# command differs); the frontend image is nginx serving the SPA, configured at start-up by
+# API_URL. On a pull request both are built and smoke-tested, never pushed. On main they are
+# also pushed to GHCR, tagged with the commit SHA and `main`.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  API_IMAGE: ghcr.io/alessiogarifo92/invoice-agent-api
+  FRONTEND_IMAGE: ghcr.io/alessiogarifo92/invoice-agent-frontend
+  PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The only job allowed to write packages; the push steps below run on main only.
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the API image
+        uses: docker/build-push-action@v7
+        with:
+          context: backend
+          load: true
+          tags: invoice-agent-api:ci
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Build the frontend image
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          load: true
+          tags: invoice-agent-frontend:ci
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      # Every smoke run uses a read-only root filesystem with only /tmp writable, as Kubernetes
+      # will. Outputs are captured before grep: with pipefail, `curl | grep -q` can fail on
+      # SIGPIPE.
+      - name: Smoke the API image
+        run: |
+          docker run --rm --read-only --tmpfs /tmp invoice-agent-api:ci python -c "import app.main"
+          uid=$(docker run --rm invoice-agent-api:ci id -u)
+          test "$uid" = 10001 || { echo "runs as uid $uid, expected 10001"; exit 1; }
+          # Without an LLM key the standalone worker refuses to start, with exit code 2.
+          code=0
+          docker run --rm --read-only --tmpfs /tmp invoice-agent-api:ci python -m app.jobs.worker || code=$?
+          test "$code" = 2 || { echo "worker exit code $code, expected 2"; exit 1; }
+
+      - name: Smoke the frontend image
+        run: |
+          docker run -d --name frontend --read-only --tmpfs /tmp \
+            -e API_URL=https://api.example.test -p 8080:8080 invoice-agent-frontend:ci
+          for i in $(seq 1 15); do
+            curl -fsS -o /dev/null http://localhost:8080/ && break
+            sleep 1
+          done
+          index=$(curl -fsS http://localhost:8080/)
+          grep -F '<script src="/config.js"></script>' <<<"$index"
+          config=$(curl -fsS http://localhost:8080/config.js)
+          grep -F 'window.__APP_CONFIG__ = {"apiUrl": "https://api.example.test"};' <<<"$config"
+          # A deep link gets the app shell, with the API origin allowed by the CSP.
+          headers=$(curl -fsS -D - -o /dev/null http://localhost:8080/invoices/some-id)
+          grep -i "^content-security-policy: .*connect-src 'self' https://api.example.test;" <<<"$headers"
+          grep -i '^x-content-type-options: nosniff' <<<"$headers"
+          # Without API_URL the container refuses to start (exit 1 from the entrypoint script).
+          code=0
+          timeout 60 docker run --rm --read-only --tmpfs /tmp invoice-agent-frontend:ci || code=$?
+          test "$code" = 1 || { echo "exit code $code without API_URL, expected 1"; exit 1; }
+      - name: Frontend logs on failure
+        if: failure()
+        run: docker logs frontend || true
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Same inputs as the builds above, so the builder's cache makes these push-only.
+      - name: Push the API image
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: backend
+          push: true
+          tags: |
+            ${{ env.API_IMAGE }}:${{ github.sha }}
+            ${{ env.API_IMAGE }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Push the frontend image
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          push: true
+          tags: |
+            ${{ env.FRONTEND_IMAGE }}:${{ github.sha }}
+            ${{ env.FRONTEND_IMAGE }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
