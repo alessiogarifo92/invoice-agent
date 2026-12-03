@@ -17,10 +17,7 @@ spec:
         {{- include "invoice-agent.labels" . | nindent 8 }}
         app.kubernetes.io/component: frontend
     spec:
-      {{- with .Values.frontend.podSecurityContext }}
-      securityContext:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "invoice-agent.podSecurity" . | nindent 6 }}
       containers:
         - name: frontend
           image: {{ include "invoice-agent.frontendImage" . }}
@@ -42,14 +39,10 @@ spec:
               path: /
               port: http
             periodSeconds: 10
-          {{- with .Values.frontend.securityContext }}
           securityContext:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.frontend.resources }}
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           resources:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
           volumeMounts:
             {{- include "invoice-agent.tmpMount" . | nindent 12 }}
       volumes:

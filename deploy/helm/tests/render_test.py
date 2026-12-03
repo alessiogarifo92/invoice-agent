@@ -106,6 +106,101 @@ def test_kind_values() -> None:
     assert "invoice-agent" in by_kind(docs, "Gateway")
 
 
+def all_pods(docs: list[dict]) -> list[tuple[str, dict]]:
+    """(name, pod spec) for every workload and pod the chart renders, hooks and tests included."""
+    pods = []
+    for d in docs:
+        if d["kind"] in {"Deployment", "StatefulSet", "Job"}:
+            pods.append((d["metadata"]["name"], pod_spec(d)))
+        elif d["kind"] == "Pod":
+            pods.append((d["metadata"]["name"], d["spec"]))
+    return pods
+
+
+def test_every_pod_is_hardened() -> None:
+    for args in ([], ["-f", str(CHART / "values-kind.yaml")]):
+        pods = all_pods(render(*args))
+        assert len(pods) >= 5
+        for name, spec in pods:
+            assert spec["automountServiceAccountToken"] is False, name
+            assert spec["securityContext"]["runAsNonRoot"] is True, name
+            assert spec["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}, name
+            for c in spec.get("initContainers", []) + spec["containers"]:
+                sc = c["securityContext"]
+                assert sc["allowPrivilegeEscalation"] is False, (name, c["name"])
+                assert sc["readOnlyRootFilesystem"] is True, (name, c["name"])
+                assert sc["capabilities"] == {"drop": ["ALL"]}, (name, c["name"])
+                for kind in ("requests", "limits"):
+                    assert {"cpu", "memory"} <= set(c["resources"][kind]), (name, c["name"], kind)
+                mounts = {m["mountPath"] for m in c.get("volumeMounts", [])}
+                assert "/tmp" in mounts, (name, c["name"])
+
+
+def test_postgres_runs_as_its_own_user() -> None:
+    docs = render("-f", str(CHART / "values-kind.yaml"))
+    spec = pod_spec(by_kind(docs, "StatefulSet")["invoice-agent-postgres"])
+    assert spec["securityContext"]["runAsUser"] == 999
+    assert spec["securityContext"]["fsGroup"] == 999
+
+
+def test_pdbs_and_spread() -> None:
+    docs = render()
+    pdbs = by_kind(docs, "PodDisruptionBudget")
+    assert set(pdbs) == {"invoice-agent-api", "invoice-agent-worker"}
+    deployments = by_kind(docs, "Deployment")
+    for component in ("api", "worker"):
+        assert deployments[f"invoice-agent-{component}"]["spec"]["replicas"] > pdbs[f"invoice-agent-{component}"]["spec"]["minAvailable"]
+        assert "podAntiAffinity" in pod_spec(deployments[f"invoice-agent-{component}"])["affinity"]
+
+
+def components_of(selector: dict) -> set[str]:
+    if "matchLabels" in selector and "app.kubernetes.io/component" in selector["matchLabels"]:
+        return {selector["matchLabels"]["app.kubernetes.io/component"]}
+    for expr in selector.get("matchExpressions", []):
+        if expr["key"] == "app.kubernetes.io/component":
+            return set(expr["values"])
+    return {"*"}
+
+
+def test_network_policies() -> None:
+    kind = by_kind(render("-f", str(CHART / "values-kind.yaml")), "NetworkPolicy")
+    deny = kind["invoice-agent-default-deny"]["spec"]
+    assert deny["policyTypes"] == ["Ingress", "Egress"] and "ingress" not in deny and "egress" not in deny
+    assert components_of(deny["podSelector"]) == {"*"}
+
+    # Only api, worker and setup reach postgres, on 5432.
+    pg = kind["invoice-agent-postgres-ingress"]["spec"]
+    assert components_of(pg["podSelector"]) == {"postgres"}
+    assert components_of(pg["ingress"][0]["from"][0]["podSelector"]) == {"api", "worker", "setup"}
+    assert pg["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 5432}]
+
+    # HTTPS out only for api and worker, never to private ranges; the frontend gets no egress.
+    https = kind["invoice-agent-https-egress"]["spec"]
+    assert components_of(https["podSelector"]) == {"api", "worker"}
+    block = https["egress"][0]["to"][0]["ipBlock"]
+    assert block["cidr"] == "0.0.0.0/0" and "10.0.0.0/8" in block["except"]
+    assert https["egress"][0]["ports"] == [{"protocol": "TCP", "port": 443}]
+    for name, policy in kind.items():
+        if "Egress" in policy["spec"]["policyTypes"] and policy["spec"].get("egress"):
+            assert "frontend" not in components_of(policy["spec"]["podSelector"]) or name.endswith("-dns"), name
+
+    # api and frontend accept traffic only from the Gateway's namespace and the helm test.
+    for component, port in (("api", 8000), ("frontend", 8080)):
+        rule = kind[f"invoice-agent-{component}-ingress"]["spec"]["ingress"][0]
+        assert rule["ports"] == [{"protocol": "TCP", "port": port}]
+        sources = rule["from"]
+        assert sources[0]["namespaceSelector"]["matchLabels"] == {"kubernetes.io/metadata.name": "envoy-gateway-system"}
+        assert components_of(sources[1]["podSelector"]) == {"test"}
+
+    # External database: no postgres policy, egress to its port on public addresses instead.
+    external = by_kind(render(), "NetworkPolicy")
+    assert "invoice-agent-postgres-ingress" not in external
+    db = external["invoice-agent-database-egress"]["spec"]["egress"][0]
+    assert db["ports"] == [{"protocol": "TCP", "port": 5432}] and "ipBlock" in db["to"][0]
+
+    assert not by_kind(render("--set", "networkPolicy.enabled=false"), "NetworkPolicy")
+
+
 def test_required_values_fail_loudly() -> None:
     result = subprocess.run(
         ["helm", "template", "x", str(CHART), "--set", "frontend.apiUrl="],
