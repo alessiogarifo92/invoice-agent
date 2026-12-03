@@ -154,15 +154,16 @@ flowchart LR
             E -->|api.invoice-agent.localhost| A[api<br/>FastAPI, 2 pods, PDB]
             W[worker<br/>2 pods, PDB]
             S[setup Job<br/>migrate, app role,<br/>master data]
-            C[eval CronJobs<br/>Layer 1 nightly,<br/>Layers 2-3 suspended]
             P[(Postgres 16<br/>StatefulSet)]
+            C[eval CronJobs<br/>Layer 1 nightly,<br/>Layers 2-3 suspended]
             A --> P
             W --> P
             S --> P
         end
     end
-    W -->|TCP 443| L[LLM provider<br/>Gemini]
-    A -->|TCP 443| T[Langfuse]
+    X[Internet, TCP 443 only<br/>worker, evals: Gemini, Langfuse<br/>api: Langfuse]
+    W --> X
+    A --> X
 ```
 
 The API and the worker share one image and the Postgres job queue; nothing else connects them. Only the Gateway's namespace reaches the api and the frontend, only api, worker, setup and the LLM evals reach Postgres, and only api, worker and the LLM evals leave the cluster, on TCP 443. CI runs all of this on every PR that touches the backend, the frontend or `deploy/` ([`k8s.yml`](.github/workflows/k8s.yml), under 3 minutes); the decisions and their trade-offs are in [`docs/decisions.md`](docs/decisions.md#kubernetes-track).
