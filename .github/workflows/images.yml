@@ -2,8 +2,9 @@ name: images
 
 # K1: the container images. One image runs both the API and the standalone worker (only the
 # command differs); the frontend image is nginx serving the SPA, configured at start-up by
-# API_URL. On a pull request both are built and smoke-tested, never pushed. On main they are
-# also pushed to GHCR, tagged with the commit SHA and `main`.
+# API_URL. K4 adds the eval image: the API image plus data/seed and evals/baseline.json, for the
+# eval CronJobs. On a pull request they are built and smoke-tested, never pushed. On main they
+# are also pushed to GHCR, tagged with the commit SHA and `main`.
 on:
   pull_request:
   push:
@@ -15,6 +16,7 @@ permissions:
 env:
   API_IMAGE: ghcr.io/alessiogarifo92/invoice-agent-api
   FRONTEND_IMAGE: ghcr.io/alessiogarifo92/invoice-agent-frontend
+  EVAL_IMAGE: ghcr.io/alessiogarifo92/invoice-agent-eval
   PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
@@ -48,6 +50,15 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
 
+      # On top of the API image just built, so it runs the same code. The `default` builder
+      # (docker driver) sees locally loaded images; the buildx container builder does not.
+      - name: Build the eval image
+        run: >-
+          docker buildx build --builder default --load -f evals/Dockerfile
+          --build-arg API_IMAGE=invoice-agent-api:ci -t invoice-agent-eval:ci
+          --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          --label org.opencontainers.image.revision=${{ github.sha }} .
+
       # Every smoke run uses a read-only root filesystem with only /tmp writable, as Kubernetes
       # will. Outputs are captured before grep: with pipefail, `curl | grep -q` can fail on
       # SIGPIPE.
@@ -60,6 +71,13 @@ jobs:
           code=0
           docker run --rm --read-only --tmpfs /tmp invoice-agent-api:ci python -m app.jobs.worker || code=$?
           test "$code" = 2 || { echo "worker exit code $code, expected 2"; exit 1; }
+
+      - name: Smoke the eval image (Layer 1, offline, read-only, no network)
+        run: |
+          out=$(docker run --rm --read-only --tmpfs /tmp --network none invoice-agent-eval:ci \
+            python -m app.evals.layer1 --seed-dir /app/data/seed --baseline /app/evals/baseline.json)
+          tail -3 <<<"$out"
+          grep -qx PASS <<<"$out"
 
       - name: Smoke the frontend image
         run: |
@@ -117,3 +135,10 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+      - name: Push the eval image
+        if: env.PUBLISH == 'true'
+        run: |
+          for tag in "${{ github.sha }}" main; do
+            docker tag invoice-agent-eval:ci "$EVAL_IMAGE:$tag"
+            docker push -q "$EVAL_IMAGE:$tag"
+          done

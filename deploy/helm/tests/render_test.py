@@ -112,6 +112,8 @@ def all_pods(docs: list[dict]) -> list[tuple[str, dict]]:
     for d in docs:
         if d["kind"] in {"Deployment", "StatefulSet", "Job"}:
             pods.append((d["metadata"]["name"], pod_spec(d)))
+        elif d["kind"] == "CronJob":
+            pods.append((d["metadata"]["name"], d["spec"]["jobTemplate"]["spec"]["template"]["spec"]))
         elif d["kind"] == "Pod":
             pods.append((d["metadata"]["name"], d["spec"]))
     return pods
@@ -120,7 +122,7 @@ def all_pods(docs: list[dict]) -> list[tuple[str, dict]]:
 def test_every_pod_is_hardened() -> None:
     for args in ([], ["-f", str(CHART / "values-kind.yaml")]):
         pods = all_pods(render(*args))
-        assert len(pods) >= 5
+        assert len(pods) >= 8
         for name, spec in pods:
             assert spec["automountServiceAccountToken"] is False, name
             assert spec["securityContext"]["runAsNonRoot"] is True, name
@@ -171,12 +173,12 @@ def test_network_policies() -> None:
     # Only api, worker and setup reach postgres, on 5432.
     pg = kind["invoice-agent-postgres-ingress"]["spec"]
     assert components_of(pg["podSelector"]) == {"postgres"}
-    assert components_of(pg["ingress"][0]["from"][0]["podSelector"]) == {"api", "worker", "setup"}
+    assert components_of(pg["ingress"][0]["from"][0]["podSelector"]) == {"api", "worker", "setup", "eval-llm"}
     assert pg["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 5432}]
 
     # HTTPS out only for api and worker, never to private ranges; the frontend gets no egress.
     https = kind["invoice-agent-https-egress"]["spec"]
-    assert components_of(https["podSelector"]) == {"api", "worker"}
+    assert components_of(https["podSelector"]) == {"api", "worker", "eval-llm"}
     block = https["egress"][0]["to"][0]["ipBlock"]
     assert block["cidr"] == "0.0.0.0/0" and "10.0.0.0/8" in block["except"]
     assert https["egress"][0]["ports"] == [{"protocol": "TCP", "port": 443}]
@@ -199,6 +201,39 @@ def test_network_policies() -> None:
     assert db["ports"] == [{"protocol": "TCP", "port": 5432}] and "ipBlock" in db["to"][0]
 
     assert not by_kind(render("--set", "networkPolicy.enabled=false"), "NetworkPolicy")
+
+
+def test_eval_cronjobs() -> None:
+    docs = render()
+    crons = by_kind(docs, "CronJob")
+    assert set(crons) == {f"invoice-agent-eval-layer{n}" for n in (1, 2, 3)}
+    for name, cron in crons.items():
+        spec = cron["spec"]
+        assert spec["concurrencyPolicy"] == "Forbid", name
+        assert spec["successfulJobsHistoryLimit"] == spec["failedJobsHistoryLimit"] == 3, name
+        job = spec["jobTemplate"]["spec"]
+        assert job["backoffLimit"] == 0 and job["activeDeadlineSeconds"] > 0, name
+        container = job["template"]["spec"]["containers"][0]
+        assert container["image"] == "ghcr.io/alessiogarifo92/invoice-agent-eval:main", name
+        assert "--seed-dir" in container["command"], name
+
+    layer1, layer2, layer3 = (crons[f"invoice-agent-eval-layer{n}"]["spec"] for n in (1, 2, 3))
+    # Layer 1 is nightly and offline: no keys, no database, DNS-only network.
+    assert layer1["suspend"] is False
+    l1 = layer1["jobTemplate"]["spec"]["template"]
+    assert l1["metadata"]["labels"]["app.kubernetes.io/component"] == "eval-offline"
+    assert "env" not in l1["spec"]["containers"][0] and "envFrom" not in l1["spec"]["containers"][0]
+    # Layers 2 and 3 spend LLM quota: suspended, never on the fallback provider.
+    for layer in (layer2, layer3):
+        assert layer["suspend"] is True
+        tpl = layer["jobTemplate"]["spec"]["template"]
+        assert tpl["metadata"]["labels"]["app.kubernetes.io/component"] == "eval-llm"
+        env = {e["name"]: e for e in tpl["spec"]["containers"][0]["env"]}
+        assert env["LLM_FALLBACK_PROVIDER"]["value"] == "none"
+    l3_env = {e["name"]: e for e in layer3["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert l3_env["EVAL_ADMIN_DATABASE_URL"]["valueFrom"]["secretKeyRef"]["optional"] is True
+
+    assert not by_kind(render("--set", "evals.enabled=false"), "CronJob")
 
 
 def test_required_values_fail_loudly() -> None:

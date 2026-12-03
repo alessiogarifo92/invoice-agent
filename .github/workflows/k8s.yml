@@ -68,6 +68,14 @@ jobs:
           test "$(kubectl -n invoice-agent get deployment invoice-agent-worker -o jsonpath='{.status.readyReplicas}')" -ge 2
       - name: NetworkPolicies - the api reaches Postgres, an outsider pod does not
         run: bash deploy/kind/netpol-check.sh
+      - name: A manual run of the Layer-1 eval CronJob completes with PASS
+        run: |
+          kubectl -n invoice-agent create job eval-l1-ci --from=cronjob/invoice-agent-eval-layer1
+          kubectl -n invoice-agent wait job/eval-l1-ci --for=condition=complete --timeout=600s \
+            || { kubectl -n invoice-agent logs job/eval-l1-ci --tail=40 || true; exit 1; }
+          out=$(kubectl -n invoice-agent logs job/eval-l1-ci)
+          tail -3 <<<"$out"
+          grep -qx PASS <<<"$out"
       - name: The setup Job succeeded on its first pod
         run: |
           status=$(kubectl -n invoice-agent get job invoice-agent-setup -o jsonpath='{.status.succeeded}/{.status.failed}')

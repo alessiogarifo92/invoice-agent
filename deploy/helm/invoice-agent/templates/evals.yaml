@@ -1,0 +1,78 @@
+{{- if .Values.evals.enabled }}
+{{- /*
+K4. One CronJob per eval layer, in the eval image (the API image with the seed and the baseline).
+Concurrency Forbid, no retry (a failed eval is a result, not a flake), a deadline, and a short
+history. Layer 1 has no network beyond DNS (component eval-offline); layers 2 and 3 get HTTPS
+egress for the LLM, and layer 3 the database (component eval-llm, see networkpolicy.yaml).
+*/}}
+{{- $fullname := include "invoice-agent.fullname" . }}
+{{- $layers := list
+  (dict "n" "1" "component" "eval-offline" "cfg" .Values.evals.layer1
+        "args" (list "python" "-m" "app.evals.layer1" "--seed-dir" "/app/data/seed" "--baseline" "/app/evals/baseline.json"))
+  (dict "n" "2" "component" "eval-llm" "cfg" .Values.evals.layer2
+        "args" (list "python" "-m" "app.evals.layer2" "--seed-dir" "/app/data/seed" "--baseline" "/app/evals/baseline.json" "--report" "/tmp/layer2-report.json" "--limit" (toString .Values.evals.layer2.limit)))
+  (dict "n" "3" "component" "eval-llm" "cfg" .Values.evals.layer3
+        "args" (list "python" "-m" "app.evals.layer3" "--seed-dir" "/app/data/seed" "--report" "/tmp/layer3-report.json" "--limit" (toString .Values.evals.layer3.limit)))
+}}
+{{- range $layer := $layers }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}-eval-layer{{ $layer.n }}
+  labels:
+    {{- include "invoice-agent.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $layer.component }}
+spec:
+  schedule: {{ $layer.cfg.schedule | quote }}
+  suspend: {{ $layer.cfg.suspend }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ $.Values.evals.historyLimit }}
+  failedJobsHistoryLimit: {{ $.Values.evals.historyLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $layer.cfg.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "invoice-agent.labels" $ | nindent 12 }}
+            app.kubernetes.io/component: {{ $layer.component }}
+        spec:
+          restartPolicy: Never
+          {{- include "invoice-agent.podSecurity" $ | nindent 10 }}
+          containers:
+            - name: eval
+              image: {{ $.Values.image.eval.repository }}:{{ $.Values.image.eval.tag | default $.Chart.AppVersion }}
+              imagePullPolicy: {{ $.Values.image.eval.pullPolicy }}
+              command:
+                {{- toYaml $layer.args | nindent 16 }}
+              {{- if ne $layer.n "1" }}
+              env:
+                {{- range $name, $value := $.Values.config }}
+                - name: {{ $name }}
+                  value: {{ $value | quote }}
+                {{- end }}
+                # An eval measures one provider: never the fallback.
+                - name: LLM_FALLBACK_PROVIDER
+                  value: none
+                {{- if eq $layer.n "3" }}
+                - name: EVAL_ADMIN_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Values.secrets.database }}
+                      key: EVAL_ADMIN_DATABASE_URL
+                      optional: true
+                {{- end }}
+              {{- include "invoice-agent.appEnvFrom" $ | nindent 14 }}
+              {{- end }}
+              securityContext:
+                {{- toYaml $.Values.containerSecurityContext | nindent 16 }}
+              resources:
+                {{- toYaml $.Values.evals.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "invoice-agent.tmpMount" $ | nindent 16 }}
+          volumes:
+            {{- include "invoice-agent.tmpVolume" $ | nindent 12 }}
+{{- end }}
+{{- end }}

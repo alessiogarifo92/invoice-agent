@@ -95,7 +95,7 @@ spec:
       ports:
         - {protocol: TCP, port: 8080}
 ---
-# api (Langfuse) and worker (LLM providers, Langfuse): HTTPS to public addresses only.
+# api (Langfuse), worker and the LLM evals (LLM providers, Langfuse): HTTPS to public addresses.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -107,7 +107,7 @@ spec:
     matchExpressions:
       - {key: app.kubernetes.io/name, operator: In, values: [{{ $name }}]}
       - {key: app.kubernetes.io/instance, operator: In, values: [{{ $instance }}]}
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, eval-llm]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -118,7 +118,7 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
 ---
-# The database: api, worker and the setup Job only.
+# The database: api, worker, the setup Job and the Layer-3 eval only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -130,7 +130,7 @@ spec:
     matchExpressions:
       - {key: app.kubernetes.io/name, operator: In, values: [{{ $name }}]}
       - {key: app.kubernetes.io/instance, operator: In, values: [{{ $instance }}]}
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, setup]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, setup, eval-llm]}
   policyTypes: [Egress]
   egress:
     {{- if .Values.postgres.enabled }}
@@ -168,7 +168,7 @@ spec:
             matchExpressions:
               - {key: app.kubernetes.io/name, operator: In, values: [{{ $name }}]}
               - {key: app.kubernetes.io/instance, operator: In, values: [{{ $instance }}]}
-              - {key: app.kubernetes.io/component, operator: In, values: [api, worker, setup]}
+              - {key: app.kubernetes.io/component, operator: In, values: [api, worker, setup, eval-llm]}
       ports:
         - {protocol: TCP, port: 5432}
 {{- end }}

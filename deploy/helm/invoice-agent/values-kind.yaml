@@ -9,6 +9,10 @@ image:
     repository: invoice-agent-frontend
     tag: kind
     pullPolicy: Never
+  eval:
+    repository: invoice-agent-eval
+    tag: kind
+    pullPolicy: Never
 
 api:
   corsOrigins: http://invoice-agent.localhost:8080

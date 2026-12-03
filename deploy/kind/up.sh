@@ -36,7 +36,10 @@ kubectl config use-context "kind-$CLUSTER" >/dev/null
 step "images"
 docker build -q -t invoice-agent-api:kind "$ROOT/backend"
 docker build -q -t invoice-agent-frontend:kind "$ROOT/frontend"
-kind load docker-image --name "$CLUSTER" invoice-agent-api:kind invoice-agent-frontend:kind
+docker build -q -f "$ROOT/evals/Dockerfile" --build-arg API_IMAGE=invoice-agent-api:kind \
+    -t invoice-agent-eval:kind "$ROOT"
+kind load docker-image --name "$CLUSTER" invoice-agent-api:kind invoice-agent-frontend:kind \
+    invoice-agent-eval:kind
 
 step "Gateway API CRDs $GATEWAY_API_VERSION"
 kubectl apply --server-side -f "$GATEWAY_API_CRDS" >/dev/null
@@ -58,7 +61,8 @@ if ! kubectl -n "$NAMESPACE" get secret invoice-agent-database >/dev/null 2>&1; 
         --from-literal=POSTGRES_PASSWORD="$owner_password" \
         --from-literal=OWNER_DATABASE_URL="postgresql+psycopg://owner:$owner_password@$db_host" \
         --from-literal=APP_ROLE_PASSWORD="$app_password" \
-        --from-literal=DATABASE_URL="postgresql+psycopg://app:$app_password@$db_host" >/dev/null
+        --from-literal=DATABASE_URL="postgresql+psycopg://app:$app_password@$db_host" \
+        --from-literal=EVAL_ADMIN_DATABASE_URL="postgresql://owner:$owner_password@$RELEASE-postgres:5432/postgres" >/dev/null
 fi
 
 if ! kubectl -n "$NAMESPACE" get secret invoice-agent-app >/dev/null 2>&1; then
