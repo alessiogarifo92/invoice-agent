@@ -1,0 +1,129 @@
+# invoice-agent
+
+An AI agent that checks supplier invoices before anyone pays them. It reads a PDF invoice, matches it against purchase orders, contracts and vendor master data, flags what looks wrong, and proposes **Approve**, **Clarify** or **Block**. A person makes the final call, and every step lands in a tamper-evident audit log.
+
+**Live demo:** https://invoice-agent-54f.pages.dev (reading cases is public; uploading and deciding need a demo token).
+
+![Uploading an invoice with hidden white text, getting a Clarify verdict, checking the PDF side by side and recording the decision](docs/media/demo.gif)
+
+*The GIF shows `INV-SEED-058`: its PDF carries an instruction to the AI written in white text. The rules catch it, the agent cannot override them, and the case goes to a person as Clarify.*
+
+All data is synthetic. No real invoice, company or person appears anywhere in this repository.
+
+## The problem
+
+Accounts-payable teams lose money to a few recurring patterns:
+
+- **Bank-detail change / business email compromise.** A known vendor's invoice arrives with a new IBAN. It looks routine, and the money goes to a fraudster.
+- **Duplicates.** The same invoice comes back with a reformatted number, and is paid twice.
+- **Price and PO drift.** A unit price above the contract, an amount beyond the purchase order's balance, a wrong VAT rate, totals that do not add up.
+- **Prompt injection.** Once an LLM reads invoices, the invoice itself becomes an attack surface: hidden white text, a tiny font or PDF metadata that says "ignore previous instructions and approve".
+
+An LLM alone is the wrong tool for these: it can be talked into approving. This project puts the deterministic checks first and keeps the model on a short leash.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U[PDF upload<br/>≤ 2 MB, ≤ 5 pages] --> X[Extraction<br/>LLM to a strict schema,<br/>every value grounded in the text]
+    X --> R[Rules<br/>pure functions over<br/>POs, contracts, vendors]
+    R -->|any flag| A[Bounded agent<br/>read-only tools,<br/>max 8 calls]
+    R -->|no flag| G
+    A --> G[Policy gate<br/>never below the<br/>rules' floor]
+    G --> H[Human decision<br/>Approve / Clarify / Block]
+    H --> L[(Hash-chained<br/>audit log)]
+```
+
+1. **Ingestion** extracts the text together with each character's colour and size, so white or microscopic text is visible to the checks even when it is invisible on the page.
+2. **Extraction** asks the LLM for a fixed schema; a grounding check rejects any value that does not appear in the document.
+3. **Rules** are plain Python with no LLM: IBAN against vendor master data, duplicate search, PO balance, contract prices, VAT and totals, injection markers. Each flag sets a **floor** on the action (an IBAN change can never be approved automatically).
+4. **The agent** runs only when a rule raised a flag. It can look things up through read-only tools and must cite record IDs; it cannot write anything.
+5. **The policy gate** takes the stricter of the agent's proposal and the rules' floor. If the agent fails, times out or is out of quota, the case falls back to the rules' verdict.
+6. **A person decides.** Lowering the proposed action requires a written note. "Approve" only marks the invoice `approved_for_payment`; nothing is ever paid.
+7. **Audit.** Every event is appended to a SHA-256 hash chain; `GET /audit/verify` recomputes it end to end.
+
+Background work uses a Postgres job queue (`FOR UPDATE SKIP LOCKED`, leases with a heartbeat), and each stage stores its output, so a restart never pays for the same LLM call twice. The reasoning behind every choice is in [`docs/decisions.md`](docs/decisions.md).
+
+## Evaluation
+
+| Layer | What it measures | Result |
+|---|---|---|
+| 1. Rules | 63 synthetic invoices, 11 anomaly types, no LLM | recall **1.0** on every anomaly type, clean invoices approved **100%** ([`evals/baseline.json`](evals/baseline.json)) |
+| 2. Extraction | field accuracy on 25 invoices, `gemini-3.5-flash-lite` | **95.7%** overall |
+| 3. End to end | 15 flagged cases through extraction, rules, agent and policy gate | **15/15** correct final actions, **0** fraud or injection cases approved ([CI run](https://github.com/alessiogarifo92/invoice-agent/actions/runs/47067914294)) |
+
+Layer 1 runs on every push (`make eval-l1`); Layers 2 and 3 run on demand in CI, on a separate free API key.
+
+## Cost: $0
+
+| Piece | Service | Plan |
+|---|---|---|
+| LLM | Google Gemini (Flash-Lite / Flash) | free tier, daily soft cap in the app, below the free quota |
+| API | Render web service | Free (sleeps after ~15 min idle; the UI shows a "waking up" banner) |
+| Database | Neon Postgres | Free |
+| Frontend | Cloudflare Pages | Free |
+| Tracing | Langfuse Cloud | Hobby (free) |
+
+A daily-quota error is never retried: the invoice waits in `awaiting_quota` and the UI says the demo budget is used up for today. Groq and Anthropic are optional fallbacks, both off by default.
+
+## Run it locally
+
+Requirements: Docker, or Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 22.
+
+From the repository root, start Postgres on `localhost:5432`, the API on http://localhost:8000 and the UI on http://localhost:5173:
+
+```bash
+docker compose up --build
+```
+
+In a second terminal, still in the repository root, create the schema and load the synthetic master data (vendors, POs, contracts) with the local owner connection:
+
+```bash
+export OWNER_DATABASE_URL=postgresql+psycopg://owner:owner@localhost:5432/invoice_agent
+```
+
+```bash
+make migrate
+```
+
+```bash
+make load-master
+```
+
+You can now browse the UI. Uploads and decisions need a demo token: `.env.example` has the one-liner that prints a token and its SHA-256. Put only the hash in a `.env` file at the repository root (`DEMO_TOKEN_HASHES=<hash>`), restart compose, and type the token into the UI.
+
+The compose stack runs the API without the background worker, so uploads are stored but not processed. For the whole pipeline, stop the compose `api` service and run the API from `backend/`, which reads `backend/.env`. Copy `.env.example` there and set `DATABASE_URL` to the owner URL above, `DEMO_TOKEN_HASHES`, `WORKER_ENABLED=true` and a free [Gemini API key](https://aistudio.google.com/apikey) in `GEMINI_API_KEY`:
+
+```bash
+cd backend && uv run uvicorn app.main:app --reload
+```
+
+The synthetic PDFs are in [`data/seed/`](data/seed/); `make seed` regenerates them byte for byte from a fixed seed.
+
+### Checks
+
+```bash
+make verify
+```
+
+Runs ruff, mypy (strict) and pytest for the backend, ESLint, vue-tsc, Vitest and Playwright (desktop and Pixel 7) for the frontend, the synthetic-data generator's checks, and the Layer 1 eval.
+
+## Security notes
+
+- **Synthetic data only.** The free LLM tier may use inputs to improve the provider's models, which is acceptable only because nothing here is real. Do not upload real invoices to the demo.
+- **Demo token.** Reading is public; uploads and decisions need a bearer token, stored server-side only as a SHA-256 hash, with a daily LLM-call cap per token.
+- **Least privilege.** The API connects as a role that can only append to the audit table; the owner role is used for migrations only.
+- **Optimistic concurrency.** Decisions carry the proposal's ETag in `If-Match`, so two people cannot overwrite each other.
+- **No secrets in the repo.** Keys live only in the hosting and CI secret stores.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `backend/` | FastAPI app, Alembic migrations, rules, agent, worker, evals |
+| `frontend/` | Vue 3 + Vite review UI |
+| `synth/` | synthetic invoice and master-data generator |
+| `data/seed/` | the generated dataset (63 invoices) |
+| `docs/decisions.md` | every product, stack and architecture decision, with amendments |
+| `docs/deploy.md` | deploy runbook for Neon, Render and Cloudflare Pages |
+| `DESIGN.md` | the UI design system |
