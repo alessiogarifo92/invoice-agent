@@ -101,6 +101,40 @@ def test_0003_adds_run_after_to_jobs_and_downgrades_cleanly(empty_db_url: str) -
     )
 
 
+def _budget_state(url: str) -> tuple[list[str], list[tuple[str, ...]]]:
+    with psycopg.connect(url) as conn:
+        key = conn.execute(
+            "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid "
+            "AND a.attnum = ANY(i.indkey) WHERE i.indrelid = 'budget_state'::regclass "
+            "AND i.indisprimary ORDER BY a.attname"
+        ).fetchall()
+        columns = "provider, model" if "model" in [r[0] for r in key] else "provider"
+        rows = conn.execute(f"SELECT {columns} FROM budget_state ORDER BY 1").fetchall()
+    return [r[0] for r in key], [tuple(r) for r in rows]
+
+
+def test_0004_keys_budget_state_by_model_and_downgrades_cleanly(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "0003")
+    with psycopg.connect(empty_db_url) as conn:
+        conn.execute("INSERT INTO budget_state (provider, exhausted_until) VALUES ('groq', now())")
+    command.upgrade(cfg, "head")
+    key, rows = _budget_state(empty_db_url)
+    # An existing row keeps its meaning: the whole provider.
+    assert key == ["model", "provider"] and rows == [("groq", "")]
+    with psycopg.connect(empty_db_url) as conn:
+        conn.execute(
+            "INSERT INTO budget_state (provider, model, exhausted_until) VALUES "
+            "('gemini', '', now()), ('gemini', 'gemini-3.6-flash', now())"
+        )
+
+    command.downgrade(cfg, "0003")
+    key, rows = _budget_state(empty_db_url)
+    # A per-model block has no meaning before 0004: dropped, not widened to the provider.
+    assert key == ["provider"]
+    assert rows == [("gemini",), ("groq",)]
+
+
 def test_downgrade_to_0001_keeps_the_skeleton(empty_db_url: str) -> None:
     cfg = alembic_config(empty_db_url)
     command.upgrade(cfg, "head")

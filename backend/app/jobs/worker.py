@@ -63,7 +63,9 @@ def quota_retry_at(conn: Connection, providers: list[str]) -> datetime:
 
     A provider with budget_state.exhausted_until ahead is back then; one without (soft cap,
     an unconfirmed quota error, the per-demo-token cap) at the next 00:00 UTC, when the
-    ledger's daily counts restart.
+    ledger's daily counts restart. A block on one model (#51) counts like a provider block:
+    the earliest row to expire wins. Waking too early costs nothing, since the gateway checks
+    budget_state before any request and the job parks again.
     """
     midnight = "(date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day') AT TIME ZONE 'UTC'"
     retry_at: datetime = conn.execute(

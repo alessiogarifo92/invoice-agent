@@ -72,6 +72,7 @@ class QuotaExhausted(LLMError):
         reset_at: datetime | None = None,
         reset_in_s: float | None = None,
         confirmed: bool = True,
+        model_scoped: bool = False,
     ):
         super().__init__(provider, status=status)
         self.period = period
@@ -79,6 +80,11 @@ class QuotaExhausted(LLMError):
         self.reset_in_s = reset_in_s
         # True when the provider itself said so: only then is budget_state.exhausted_until set.
         self.confirmed = confirmed
+        # True when the quota belongs to the model, not the provider (#51): Gemini's
+        # ...PerModel quota ids, Groq's "for model" limits. Only that model is then blocked.
+        self.model_scoped = model_scoped
+        # The model of the request that failed; the gateway sets it (adapters do not know it).
+        self.model: str | None = None
 
 
 class ProviderBlocked(QuotaExhausted):
@@ -86,8 +92,14 @@ class ProviderBlocked(QuotaExhausted):
 
     code = "provider_blocked"
 
-    def __init__(self, provider: str, reason: Literal["soft_cap", "exhausted_until"]):
-        super().__init__(provider, confirmed=False)
+    def __init__(
+        self,
+        provider: str,
+        reason: Literal["soft_cap", "exhausted_until"],
+        *,
+        model_scoped: bool = False,
+    ):
+        super().__init__(provider, confirmed=False, model_scoped=model_scoped)
         self.reason = reason
 
 
@@ -172,6 +184,7 @@ def _rate_limited(provider: str, headers: Mapping[str, str], status: int) -> Rat
 
 _DURATION_S = re.compile(r"^(\d+(?:\.\d+)?)s$")
 _PER_DAY = re.compile(r"per_?day", re.IGNORECASE)
+_PER_MODEL = re.compile(r"per_?model", re.IGNORECASE)
 
 
 def classify_gemini(status: int, headers: Mapping[str, str], body: Any) -> LLMError:
@@ -188,7 +201,12 @@ def classify_gemini(status: int, headers: Mapping[str, str], body: Any) -> LLMEr
                     continue
                 names = f"{violation.get('quotaId', '')} {violation.get('quotaMetric', '')}"
                 if _PER_DAY.search(names):
-                    return QuotaExhausted("gemini", status=status, period="day")
+                    return QuotaExhausted(
+                        "gemini",
+                        status=status,
+                        period="day",
+                        model_scoped=bool(_PER_MODEL.search(names)),
+                    )
         # Per-minute: RetryInfo.retryDelay (e.g. "34s") is Gemini's retry-after.
         for detail in details:
             if str(detail.get("@type", "")).endswith("google.rpc.RetryInfo"):
@@ -208,6 +226,7 @@ def classify_gemini(status: int, headers: Mapping[str, str], body: Any) -> LLMEr
 
 
 _GROQ_DAILY = re.compile(r"per day|\((?:RPD|TPD)\)", re.IGNORECASE)
+_GROQ_FOR_MODEL = re.compile(r"\bfor model\b", re.IGNORECASE)
 _GROQ_TRY_AGAIN = re.compile(
     r"try again in (?:(?P<h>\d+)h)?(?:(?P<m>\d+)m(?!s))?(?:(?P<s>\d+(?:\.\d+)?)s)?"
     r"|try again in (?P<ms>\d+(?:\.\d+)?)ms",
@@ -235,7 +254,12 @@ def classify_groq(status: int, headers: Mapping[str, str], body: Any) -> LLMErro
         # even though the 429 also carries retry-after. Its "try again in" is the reset time.
         if _GROQ_DAILY.search(message):
             return QuotaExhausted(
-                "groq", status=status, period="day", reset_in_s=_groq_reset_in_s(message)
+                "groq",
+                status=status,
+                period="day",
+                reset_in_s=_groq_reset_in_s(message),
+                # Groq's limits are per model and organization: "Rate limit reached for model".
+                model_scoped=bool(_GROQ_FOR_MODEL.search(message)),
             )
         return _rate_limited("groq", headers, status)
     return _by_status("groq", status)

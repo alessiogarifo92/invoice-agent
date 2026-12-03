@@ -622,6 +622,22 @@ def test_quota_retry_is_the_earliest_provider_back(app_engine: Engine) -> None:
         assert quota_retry_at(conn, []) == _next_utc_midnight(now)
 
 
+def test_quota_retry_counts_a_model_block(app_engine: Engine) -> None:
+    # #51: a provider whose agent models are blocked one by one is back when the first is.
+    with app_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO budget_state (provider, model, exhausted_until) VALUES "
+                "('gemini', 'gemini-3.6-flash', now() + interval '2 hours'), "
+                "('gemini', 'gemini-3.5-flash-lite', now() + interval '1 hour')"
+            )
+        )
+        first = conn.execute(
+            text("SELECT exhausted_until FROM budget_state WHERE model = 'gemini-3.5-flash-lite'")
+        ).scalar_one()
+        assert quota_retry_at(conn, ["gemini"]) == first
+
+
 def test_a_job_at_an_unknown_stage_fails_instead_of_looping(
     seeded: ScratchDatabase, app_engine: Engine
 ) -> None:

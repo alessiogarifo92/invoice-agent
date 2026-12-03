@@ -41,9 +41,11 @@ class Ledger(Protocol):
         """Rows with since <= created_at < until, filtered by provider and/or demo token."""
         ...
 
-    def exhausted_until(self, provider: str) -> datetime | None: ...
+    def exhausted_until(self, provider: str, model: str = "") -> datetime | None:
+        """The block on exactly this scope: model "" is the whole provider (#51)."""
+        ...
 
-    def set_exhausted_until(self, provider: str, until: datetime) -> None: ...
+    def set_exhausted_until(self, provider: str, until: datetime, model: str = "") -> None: ...
 
 
 class InMemoryLedger:
@@ -51,7 +53,7 @@ class InMemoryLedger:
 
     def __init__(self) -> None:
         self.calls: list[LLMCall] = []
-        self.budget: dict[str, datetime] = {}
+        self.budget: dict[tuple[str, str], datetime] = {}
 
     def record(self, call: LLMCall) -> None:
         self.calls.append(call)
@@ -72,11 +74,11 @@ class InMemoryLedger:
             and (demo_token_hash is None or call.demo_token_hash == demo_token_hash)
         )
 
-    def exhausted_until(self, provider: str) -> datetime | None:
-        return self.budget.get(provider)
+    def exhausted_until(self, provider: str, model: str = "") -> datetime | None:
+        return self.budget.get((provider, model))
 
-    def set_exhausted_until(self, provider: str, until: datetime) -> None:
-        self.budget[provider] = until
+    def set_exhausted_until(self, provider: str, until: datetime, model: str = "") -> None:
+        self.budget[(provider, model)] = until
 
 
 class SqlLedger:
@@ -132,22 +134,25 @@ class SqlLedger:
             ).scalar_one()
         return count
 
-    def exhausted_until(self, provider: str) -> datetime | None:
+    def exhausted_until(self, provider: str, model: str = "") -> datetime | None:
         with self._engine.connect() as conn:
             until: datetime | None = conn.execute(
-                text("SELECT exhausted_until FROM budget_state WHERE provider = :provider"),
-                {"provider": provider},
+                text(
+                    "SELECT exhausted_until FROM budget_state "
+                    "WHERE provider = :provider AND model = :model"
+                ),
+                {"provider": provider, "model": model},
             ).scalar_one_or_none()
         return until
 
-    def set_exhausted_until(self, provider: str, until: datetime) -> None:
+    def set_exhausted_until(self, provider: str, until: datetime, model: str = "") -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 text(
-                    "INSERT INTO budget_state (provider, exhausted_until, updated_at) "
-                    "VALUES (:provider, :until, now()) "
-                    "ON CONFLICT (provider) DO UPDATE "
+                    "INSERT INTO budget_state (provider, model, exhausted_until, updated_at) "
+                    "VALUES (:provider, :model, :until, now()) "
+                    "ON CONFLICT (provider, model) DO UPDATE "
                     "SET exhausted_until = EXCLUDED.exhausted_until, updated_at = now()"
                 ),
-                {"provider": provider, "until": until},
+                {"provider": provider, "model": model, "until": until},
             )

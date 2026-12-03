@@ -105,6 +105,19 @@ def test_exhausted_until_is_upserted(app_engine: Engine) -> None:
     assert ledger.exhausted_until("groq") is None
 
 
+def test_a_model_block_is_its_own_row_beside_the_provider_block(app_engine: Engine) -> None:
+    # The restricted app role writes both scopes (#51).
+    ledger = SqlLedger(app_engine)
+    ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1), "gemini-3.6-flash")
+    assert ledger.exhausted_until("gemini") is None
+    assert ledger.exhausted_until("gemini", "gemini-3.6-flash") == NOW + timedelta(hours=1)
+    assert ledger.exhausted_until("gemini", "gemini-3.5-flash-lite") is None
+    ledger.set_exhausted_until("gemini", NOW + timedelta(hours=2), "gemini-3.6-flash")
+    ledger.set_exhausted_until("gemini", NOW + timedelta(hours=3))
+    assert ledger.exhausted_until("gemini", "gemini-3.6-flash") == NOW + timedelta(hours=2)
+    assert ledger.exhausted_until("gemini") == NOW + timedelta(hours=3)
+
+
 def test_failed_call_row_survives_the_callers_rollback(
     app_engine: Engine, owner_engine: Engine
 ) -> None:

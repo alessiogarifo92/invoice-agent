@@ -10,7 +10,10 @@ Phase 2 amendment, "Spend control becomes quota control":
 - in the tool loop only, an agent model still overloaded after its retries (a 5xx, or a
   per-minute 429 that carries a delay) hands over to the provider's fallback agent model,
   when one is set (LLM_MODEL_AGENT_<PROVIDER>_FALLBACK, #42): the loop starts afresh on it,
-  before any other-provider fallback.
+  before any other-provider fallback;
+- a quota can belong to one model (#51: Gemini's ...PerModel daily quotas, Groq's per-model
+  limits): then only that model is blocked in budget_state, and the tool loop moves to the
+  fallback agent model as for an overload. A provider-wide quota blocks every model.
 Every provider request writes one llm_calls row and one `llm.<purpose>` span, failures too.
 """
 
@@ -31,6 +34,7 @@ from app.config import Settings
 from app.db import get_engine
 from app.llm.anthropic import AnthropicProvider, anthropic_client
 from app.llm.errors import (
+    LLMError,
     ProviderBlocked,
     QuotaExhausted,
     QuotaUnavailable,
@@ -68,7 +72,7 @@ class _ModelUnavailable(Exception):
     """The agent model stayed overloaded after its retries and another model of the same
     provider is next. Deliberately not an LLMError, so the tool loop lets it through."""
 
-    def __init__(self, cause: RateLimited | TransientError):
+    def __init__(self, cause: LLMError):
         super().__init__(type(cause).__name__)
         self.cause = cause
 
@@ -209,6 +213,13 @@ class LLMGateway:
                     if hand_over:
                         raise _ModelUnavailable(exc) from exc
                     raise
+                except QuotaExhausted as exc:
+                    # Only this model's quota is out (#51): the fallback model may still have
+                    # its own. A provider-wide quota goes on to the other provider.
+                    if hand_over and exc.model_scoped:
+                        self._block(provider, exc)
+                        raise _ModelUnavailable(exc) from exc
+                    raise
 
             return drive_tool_loop(
                 step,
@@ -246,9 +257,16 @@ class LLMGateway:
             try:
                 return run(provider)
             except QuotaExhausted as exc:
-                if exc.confirmed:
-                    self._ledger.set_exhausted_until(provider.name, self._reset_time(exc))
+                self._block(provider, exc)
         raise QuotaUnavailable(tried, "providers")
+
+    def _block(self, provider: Provider, exc: QuotaExhausted) -> None:
+        """Record a quota the provider confirmed: on its model alone when the quota is per
+        model (#51), else on the whole provider (model "")."""
+        if not exc.confirmed:
+            return
+        model = exc.model if exc.model_scoped and exc.model else ""
+        self._ledger.set_exhausted_until(provider.name, self._reset_time(exc), model)
 
     def _reset_time(self, exc: QuotaExhausted) -> datetime:
         # Phase 2 amendment / phase 3 "Spend control": the time the error carries, else the
@@ -282,7 +300,7 @@ class LLMGateway:
     def _model(self, provider: Provider, role: Literal["extract", "agent"]) -> str:
         return self.model_for(provider.name, role)
 
-    def _check_quota(self, provider: Provider, ctx: _Context) -> None:
+    def _check_quota(self, provider: Provider, model: str, ctx: _Context) -> None:
         now = self._clock()
         since, until = _day_bounds(now)
         token_cap = self._settings.llm_daily_cap_per_demo_token
@@ -296,6 +314,11 @@ class LLMGateway:
         exhausted_until = self._ledger.exhausted_until(provider.name)
         if exhausted_until is not None and exhausted_until > now:
             raise ProviderBlocked(provider.name, "exhausted_until")
+        model_until = self._ledger.exhausted_until(provider.name, model)
+        if model_until is not None and model_until > now:
+            blocked = ProviderBlocked(provider.name, "exhausted_until", model_scoped=True)
+            blocked.model = model
+            raise blocked
         used = self._ledger.count_calls(since=since, until=until, provider=provider.name)
         if used >= self._settings.llm_daily_soft_cap(provider.name):
             raise ProviderBlocked(provider.name, "soft_cap")
@@ -314,11 +337,14 @@ class LLMGateway:
         retries = 0
         guessed_rate_limit = False
         while True:
-            self._check_quota(provider, ctx)
+            self._check_quota(provider, model, ctx)
             try:
                 return self._attempt(
                     provider, model, ctx, input_chars, retries, send, model_fallback
                 )
+            except QuotaExhausted as exc:
+                exc.model = model
+                raise
             except RateLimited as exc:
                 if not exc.from_provider:
                     # A 429 with no delay and no daily signal: wait the default once, then
