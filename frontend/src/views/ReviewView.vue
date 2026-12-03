@@ -38,6 +38,8 @@ const proposalError = ref<unknown>(null);
 const audit = shallowRef<AuditVerify | null>(null);
 const auditFailed = ref(false);
 const drawerOpen = ref(false);
+// While the PDF panel is docked beside the case, the case leaves it that much room (#38).
+const dockWidth = ref<number | null>(null);
 
 async function loadProposal(proposalId: string): Promise<void> {
   proposalError.value = null;
@@ -122,7 +124,11 @@ const liveStatus = computed(() => {
 </script>
 
 <template>
-  <article class="case-file">
+  <article
+    class="case-file"
+    :class="{ 'beside-pdf': dockWidth !== null }"
+    :style="dockWidth !== null ? { '--dock-width': `${dockWidth}px` } : undefined"
+  >
     <nav class="crumbs" aria-label="Breadcrumb">
       <RouterLink to="/" class="back">← Inbox</RouterLink>
     </nav>
@@ -297,12 +303,19 @@ const liveStatus = computed(() => {
         :filename="invoice.filename"
         :markers="markers"
         @close="drawerOpen = false"
+        @dock="dockWidth = $event"
       />
     </template>
   </article>
 </template>
 
 <style scoped>
+/* Docked PDF panel: the case keeps its reading width when there is room, and gives the
+   panel the right-hand side of the window. */
+.case-file.beside-pdf {
+  max-width: calc(var(--measure) + var(--dock-width));
+  padding-right: calc(var(--dock-width) + var(--space-24));
+}
 .case-file {
   max-width: var(--measure);
   margin: 0 auto;
