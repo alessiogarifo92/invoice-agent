@@ -10,6 +10,8 @@ metadata:
     app.kubernetes.io/component: {{ $component }}
 spec:
   minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
+  # A pod that is not Ready protects nothing: let a drain evict it instead of getting stuck.
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       {{- include "invoice-agent.selector" (dict "root" $ "component" $component) | nindent 6 }}

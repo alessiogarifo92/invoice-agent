@@ -82,6 +82,8 @@ setup:
   waitForDatabaseSeconds: 180
   backoffLimit: 6
   activeDeadlineSeconds: 600
+  # A finished Job and its logs are kept for a day, then deleted by Kubernetes.
+  ttlSecondsAfterFinished: 86400
   # Also used by the helm test pod.
   resources:
     requests: {cpu: 50m, memory: 128Mi}
