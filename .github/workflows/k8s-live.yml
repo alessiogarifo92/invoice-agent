@@ -1,0 +1,55 @@
+name: k8s-live
+
+# The kind end-to-end run with a live LLM (K5): the same cluster as k8s.yml, but the workers get
+# the CI Gemini key (fallback off), and the smoke test waits for the uploaded invoice to reach a
+# proposal. On demand only: a PR that carries the label `k8s-live` (when it is added, and on every
+# push while it stays), or a manual run. A workflow of its own, like eval-layer3, so adding the
+# label never re-runs the rest of CI.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind-e2e-live:
+    # LLM-backed, so never on a PR from a fork (it must not see the CI key); a label event only
+    # counts when the label added is k8s-live itself.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'k8s-live') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'k8s-live') &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: k8s-live-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_CI }}
+      HELM_EXTRA_ARGS: --set config.LLM_FALLBACK_PROVIDER=none
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kind, helm, kubeconform, kube-linter and trivy
+        run: bash deploy/kind/install-tools.sh
+      - name: Install on kind with the CI Gemini key
+        run: bash deploy/kind/up.sh
+      - name: Live smoke test (upload, triage to a proposal, audit chain)
+        run: LIVE=1 bash deploy/kind/smoke.sh
+      - name: Collect cluster state on failure
+        if: failure()
+        run: |
+          mkdir -p k8s-logs
+          kubectl get all,jobs,pvc,events -A -o wide > k8s-logs/state.txt 2>&1 || true
+          kubectl get gateway,httproute -A -o yaml > k8s-logs/gateway.yaml 2>&1 || true
+          kubectl -n invoice-agent describe pods > k8s-logs/pods.txt 2>&1 || true
+          for p in $(kubectl -n invoice-agent get pods -o name); do
+            kubectl -n invoice-agent logs "$p" --all-containers --prefix > "k8s-logs/$(basename "$p").log" 2>&1 || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: k8s-logs-${{ github.job }}
+          path: k8s-logs/

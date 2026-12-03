@@ -1,4 +1,4 @@
-.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 up migrate seed load-master chart-lint chart-scan kind-up
+.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 up migrate seed load-master chart-lint chart-scan kind-up kind-smoke
 
 SEED ?= 20261110
 
@@ -82,3 +82,7 @@ chart-scan:
 # The whole stack on a local kind cluster; see deploy/kind/up.sh.
 kind-up:
 	bash deploy/kind/up.sh
+
+# Upload smoke test through the Gateway against a running kind stack (LIVE=1 waits for a proposal).
+kind-smoke:
+	bash deploy/kind/smoke.sh
