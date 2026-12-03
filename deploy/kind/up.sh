@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# invoice-agent on a local kind cluster (K2): builds both images, loads them into kind, creates
-# the Secrets and the master-data ConfigMap, installs the chart with values-kind.yaml, waits for
-# the setup Job and every Deployment, then runs `helm test`. Safe to run again: it upgrades.
+# invoice-agent on a local kind cluster (K2, K5): creates the cluster (deploy/kind/cluster.yaml),
+# installs Envoy Gateway (with the Gateway API CRDs), builds the images and loads them into kind,
+# creates the Secrets and the master-data ConfigMap, installs the chart with values-kind.yaml,
+# waits for the setup Job, every Deployment and the Gateway, then runs `helm test`. Safe to run
+# again: it upgrades. The app is then at http://invoice-agent.localhost:8080.
 #
 # Needs: docker, kind, kubectl, helm, openssl. Run it from anywhere:
 #   bash deploy/kind/up.sh
@@ -9,7 +11,7 @@
 #   GEMINI_API_KEY    a free key for the full pipeline. Without one the workers start with a
 #                     placeholder key: uploads are accepted and claimed, but extraction fails.
 #   KIND_CLUSTER      cluster name (default invoice-agent)
-#   GATEWAY_API_CRDS  path or URL of the Gateway API CRDs (default: the pinned release below)
+#   HELM_EXTRA_ARGS   extra arguments for `helm upgrade --install` (e.g. --set config.X=Y)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -17,8 +19,7 @@ CLUSTER=${KIND_CLUSTER:-invoice-agent}
 NAMESPACE=invoice-agent
 RELEASE=invoice-agent
 CHART="$ROOT/deploy/helm/invoice-agent"
-GATEWAY_API_VERSION=v1.7.0
-GATEWAY_API_CRDS=${GATEWAY_API_CRDS:-https://github.com/kubernetes-sigs/gateway-api/releases/download/$GATEWAY_API_VERSION/standard-install.yaml}
+ENVOY_GATEWAY_VERSION=v1.10.0
 TOKEN_FILE="$ROOT/deploy/kind/.demo-token"
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -29,7 +30,7 @@ done
 
 step "kind cluster $CLUSTER"
 if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-    kind create cluster --name "$CLUSTER" --wait 120s
+    kind create cluster --name "$CLUSTER" --config "$ROOT/deploy/kind/cluster.yaml" --wait 120s
 fi
 kubectl config use-context "kind-$CLUSTER" >/dev/null
 
@@ -41,8 +42,10 @@ docker build -q -f "$ROOT/evals/Dockerfile" --build-arg API_IMAGE=invoice-agent-
 kind load docker-image --name "$CLUSTER" invoice-agent-api:kind invoice-agent-frontend:kind \
     invoice-agent-eval:kind
 
-step "Gateway API CRDs $GATEWAY_API_VERSION"
-kubectl apply --server-side -f "$GATEWAY_API_CRDS" >/dev/null
+step "Envoy Gateway $ENVOY_GATEWAY_VERSION (brings the Gateway API CRDs)"
+helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm --version "$ENVOY_GATEWAY_VERSION" \
+    -n envoy-gateway-system --create-namespace --wait --timeout 5m >/dev/null
+kubectl apply -f "$ROOT/deploy/kind/gateway.yaml" >/dev/null
 
 step "namespace, Secrets and master data"
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -80,8 +83,16 @@ kubectl -n "$NAMESPACE" create configmap invoice-agent-master-data \
     | kubectl apply -f - >/dev/null
 
 step "helm upgrade --install $RELEASE"
+# shellcheck disable=SC2086 # HELM_EXTRA_ARGS is a list of arguments on purpose
 helm upgrade --install "$RELEASE" "$CHART" -n "$NAMESPACE" -f "$CHART/values-kind.yaml" \
-    --wait --wait-for-jobs --timeout 10m
+    --wait --wait-for-jobs --timeout 10m ${HELM_EXTRA_ARGS:-}
+
+step "Gateway"
+kubectl -n "$NAMESPACE" wait gateway/invoice-agent --for=condition=Programmed --timeout=180s
 
 step "helm test"
 helm test "$RELEASE" -n "$NAMESPACE" --logs
+
+echo
+echo "Ready: http://invoice-agent.localhost:8080 (API: http://api.invoice-agent.localhost:8080)"
+echo "Demo token: $TOKEN_FILE"
