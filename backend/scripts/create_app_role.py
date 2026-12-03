@@ -98,9 +98,18 @@ def build_statements(password: str | None, role: str = ROLE) -> list[sql.Compose
     return statements
 
 
+# A secret pasted from a Windows-Notepad file can start with a BOM, which libpq rejects.
+_STRIP_CHARS = "\ufeff \t\r\n"
+
+
+def env(name: str) -> str | None:
+    """The variable without a leading BOM or surrounding whitespace; None when empty."""
+    return (os.environ.get(name) or "").strip(_STRIP_CHARS) or None
+
+
 def main() -> int:
-    url = os.environ.get("OWNER_DATABASE_URL")
-    password = os.environ.get("APP_ROLE_PASSWORD") or None
+    url = env("OWNER_DATABASE_URL")
+    password = env("APP_ROLE_PASSWORD")
     if not url:
         print("OWNER_DATABASE_URL is required", file=sys.stderr)
         return 2

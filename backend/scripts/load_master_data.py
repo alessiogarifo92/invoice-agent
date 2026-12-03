@@ -19,6 +19,9 @@ from typing import Self
 import psycopg
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
+# A secret pasted from a Windows-Notepad file can start with a BOM, which libpq rejects.
+_STRIP_CHARS = "\ufeff \t\r\n"
+
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "data" / "seed" / "master.json"
 
 
@@ -213,7 +216,7 @@ def load(conn: psycopg.Connection, data: MasterData) -> dict[str, int]:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    url = os.environ.get("OWNER_DATABASE_URL")
+    url = (os.environ.get("OWNER_DATABASE_URL") or "").strip(_STRIP_CHARS)
     if not url:
         print("OWNER_DATABASE_URL is required", file=sys.stderr)
         return 2

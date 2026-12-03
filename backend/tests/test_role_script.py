@@ -24,6 +24,35 @@ def test_main_requires_the_owner_url(monkeypatch: pytest.MonkeyPatch) -> None:
     assert module.main() == 2
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("\ufeffpostgresql://o@h/db\r\n", "postgresql://o@h/db"),
+        ("  value\t", "value"),
+        ("\ufeff \n", None),
+        ("", None),
+    ],
+)
+def test_env_drops_a_bom_and_surrounding_whitespace(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str | None
+) -> None:
+    module = load_script("create_app_role")
+    monkeypatch.setenv("SOME_SECRET", raw)
+    assert module.env("SOME_SECRET") == expected
+
+
+def test_env_is_none_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = load_script("create_app_role")
+    monkeypatch.delenv("SOME_SECRET", raising=False)
+    assert module.env("SOME_SECRET") is None
+
+
+def test_main_treats_a_bom_only_url_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = load_script("create_app_role")
+    monkeypatch.setenv("OWNER_DATABASE_URL", "\ufeff\n")
+    assert module.main() == 2
+
+
 @pytest.mark.parametrize("password", [None, ""])
 def test_without_a_password_the_current_one_is_kept(password: str | None) -> None:
     module = load_script("create_app_role")
