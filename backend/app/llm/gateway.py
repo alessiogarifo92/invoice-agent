@@ -316,7 +316,16 @@ class LLMGateway:
                 error_class = type(exc).__name__
                 _set_usage(span, usage)
                 span.set_attribute("error.type", error_class)
+                status = getattr(exc, "status", None)
+                if isinstance(status, int):
+                    span.set_attribute("http.response.status_code", status)
                 span.set_status(Status(StatusCode.ERROR, error_class))
+                # The message carries provider, HTTP status and our code only (errors.py).
+                print(
+                    f"llm call failed: purpose={ctx.purpose} model={model} "
+                    f"attempt={attempt} {error_class}: {exc}",
+                    flush=True,
+                )
                 self._record(provider, model, ctx, created_at, start, usage, error_class)
                 raise
             _set_usage(span, result.usage)

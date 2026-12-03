@@ -339,6 +339,17 @@ def test_demo_token_sub_cap_can_be_turned_off() -> None:
     assert h.extract(demo_token_hash="tok-a").provider == "gemini"
 
 
+def test_a_failed_call_is_logged_with_its_status_and_no_invoice_text(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    h = Harness(_gemini(TransientError("gemini", status=500, cause="INTERNAL"), GOOD))
+    h.extract()
+    out = capsys.readouterr().out
+    assert "llm call failed: purpose=extract model=gemini-3.5-flash-lite attempt=0" in out
+    assert "TransientError: gemini http 500: transient (INTERNAL)" in out
+    assert INVOICE_TEXT not in out
+
+
 # --- spans --------------------------------------------------------------------------------
 
 
@@ -356,6 +367,8 @@ def test_one_span_per_attempt_with_genai_attributes_and_no_prompt_or_key() -> No
     assert ok["llm.input_chars"] == len("rules") + len(INVOICE_TEXT)
     assert "error.type" not in ok
     assert failed["error.type"] == "TransientError"
+    assert failed["http.response.status_code"] == 503
+    assert "http.response.status_code" not in ok
     assert spans[0].status.status_code == StatusCode.ERROR
     for span in spans:
         dumped = json.dumps(dict(span.attributes or {})) + str(span.status.description)
