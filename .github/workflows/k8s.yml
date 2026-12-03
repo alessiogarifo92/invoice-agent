@@ -1,0 +1,76 @@
+name: k8s
+
+# The Helm chart on a throwaway kind cluster (K2): build both images, install with
+# values-kind.yaml, wait for the setup Job and every Deployment, run `helm test`.
+# K5 extends this job with Envoy Gateway, an upload smoke test and the NetworkPolicy check.
+on:
+  pull_request:
+    paths:
+      - "deploy/**"
+      - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/k8s.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/k8s.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  HELM_VERSION: v3.22.1
+  KUBECONFORM_VERSION: v0.8.0
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kind, helm and kubeconform
+        run: |
+          set -euo pipefail
+          bin="$HOME/.local/bin"; mkdir -p "$bin"; echo "$bin" >> "$GITHUB_PATH"
+          curl -fsSLo "$bin/kind" "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-amd64"
+          chmod +x "$bin/kind"
+          curl -fsSL "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz" \
+            | tar -xz -C "$bin" --strip-components=1 linux-amd64/helm
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C "$bin" kubeconform
+      - name: PyYAML for the render tests
+        run: python3 -m pip install --user pyyaml==6.0.4
+      - name: Render tests, helm lint and kubeconform
+        run: make chart-lint
+      - name: Install on kind
+        run: bash deploy/kind/up.sh
+      - name: Workers are running
+        run: |
+          kubectl -n invoice-agent rollout status deployment/invoice-agent-worker --timeout=120s
+          test "$(kubectl -n invoice-agent get deployment invoice-agent-worker -o jsonpath='{.status.readyReplicas}')" -ge 2
+      - name: Setup Job logs
+        if: always()
+        run: kubectl -n invoice-agent logs job/invoice-agent-setup --all-containers --prefix || true
+      - name: Collect cluster state on failure
+        if: failure()
+        run: |
+          mkdir -p k8s-logs
+          kubectl get all,jobs,pvc,events -A -o wide > k8s-logs/state.txt 2>&1 || true
+          kubectl -n invoice-agent describe pods > k8s-logs/pods.txt 2>&1 || true
+          for p in $(kubectl -n invoice-agent get pods -o name); do
+            kubectl -n invoice-agent logs "$p" --all-containers --prefix > "k8s-logs/$(basename "$p").log" 2>&1 || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: k8s-logs
+          path: k8s-logs/

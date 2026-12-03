@@ -1,0 +1,9 @@
+apiVersion: v2
+name: invoice-agent
+description: AI agent that checks synthetic B2B invoices - API, workers, review UI and database setup.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/alessiogarifo92/invoice-agent
+sources:
+  - https://github.com/alessiogarifo92/invoice-agent

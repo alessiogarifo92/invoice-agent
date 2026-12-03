@@ -1,0 +1,31 @@
+# kind: local images, the in-cluster Postgres, and *.localhost hosts (browsers resolve them to
+# 127.0.0.1). Secrets and the master-data ConfigMap are created by deploy/kind/up.sh.
+image:
+  api:
+    repository: invoice-agent-api
+    tag: kind
+    pullPolicy: Never
+  frontend:
+    repository: invoice-agent-frontend
+    tag: kind
+    pullPolicy: Never
+
+api:
+  corsOrigins: http://invoice-agent.localhost:8080
+
+frontend:
+  apiUrl: http://api.invoice-agent.localhost:8080
+
+setup:
+  masterDataConfigMap: invoice-agent-master-data
+
+route:
+  hosts:
+    frontend: invoice-agent.localhost
+    api: api.invoice-agent.localhost
+
+gateway:
+  create: true
+
+postgres:
+  enabled: true

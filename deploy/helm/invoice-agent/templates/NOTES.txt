@@ -1,0 +1,11 @@
+invoice-agent {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }}.
+
+  api:      {{ include "invoice-agent.fullname" . }}-api:8000 ({{ .Values.api.replicas }} replica(s))
+  workers:  {{ include "invoice-agent.fullname" . }}-worker ({{ .Values.worker.replicas }} replicas, SKIP LOCKED)
+  frontend: {{ include "invoice-agent.fullname" . }}-frontend:8080
+{{- if .Values.route.enabled }}
+  routes:   http://{{ .Values.route.hosts.frontend }} and http://{{ .Values.route.hosts.api }} via Gateway {{ .Values.route.parentRef.name }}
+{{- end }}
+
+Check it:   helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+Setup logs: kubectl logs -n {{ .Release.Namespace }} job/{{ include "invoice-agent.fullname" . }}-setup --all-containers
