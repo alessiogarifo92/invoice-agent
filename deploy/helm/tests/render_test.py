@@ -61,7 +61,7 @@ def test_defaults() -> None:
     job = by_kind(docs, "Job")["invoice-agent-setup"]
     assert job["metadata"]["annotations"]["helm.sh/hook"] == "pre-install,pre-upgrade"
     steps = [c["name"] for c in containers(job)]
-    assert steps == ["migrate", "app-role", "master-data"]
+    assert steps == ["wait-for-db", "migrate", "app-role", "master-data"]
     assert all("OWNER_DATABASE_URL" in env_names(c) for c in containers(job))
     assert "load_master_data.py" not in " ".join(containers(job)[-1]["command"])
 

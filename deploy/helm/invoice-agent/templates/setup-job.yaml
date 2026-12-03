@@ -32,6 +32,32 @@ spec:
       {{- end }}
       {{- $env := include "invoice-agent.setupEnv" . }}
       initContainers:
+        # Waits for the database (the in-cluster one is still starting on a first install), so the
+        # Job's retries are kept for real failures. The URL is never printed.
+        - name: wait-for-db
+          image: {{ include "invoice-agent.apiImage" . }}
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+              import psycopg
+              url = os.environ["OWNER_DATABASE_URL"].strip().replace("postgresql+psycopg://", "postgresql://", 1)
+              deadline = time.monotonic() + {{ .Values.setup.waitForDatabaseSeconds }}
+              while True:
+                  try:
+                      psycopg.connect(url, connect_timeout=5).close()
+                      print("database is reachable", flush=True)
+                      break
+                  except psycopg.OperationalError as exc:
+                      if time.monotonic() > deadline:
+                          print(f"database not reachable: {type(exc).__name__}", file=sys.stderr)
+                          sys.exit(1)
+                      time.sleep(2)
+          {{- $env | nindent 10 }}
+          volumeMounts:
+            {{- include "invoice-agent.tmpMount" . | nindent 12 }}
         - name: migrate
           image: {{ include "invoice-agent.apiImage" . }}
           imagePullPolicy: {{ .Values.image.api.pullPolicy }}

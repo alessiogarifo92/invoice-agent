@@ -57,9 +57,14 @@ jobs:
         run: |
           kubectl -n invoice-agent rollout status deployment/invoice-agent-worker --timeout=120s
           test "$(kubectl -n invoice-agent get deployment invoice-agent-worker -o jsonpath='{.status.readyReplicas}')" -ge 2
+      - name: The setup Job succeeded on its first pod
+        run: |
+          status=$(kubectl -n invoice-agent get job invoice-agent-setup -o jsonpath='{.status.succeeded}/{.status.failed}')
+          echo "succeeded/failed: $status"
+          test "$status" = "1/"
       - name: Setup Job logs
         if: always()
-        run: kubectl -n invoice-agent logs job/invoice-agent-setup --all-containers --prefix || true
+        run: kubectl -n invoice-agent logs -l batch.kubernetes.io/job-name=invoice-agent-setup --all-containers --prefix --tail=-1 || true
       - name: Collect cluster state on failure
         if: failure()
         run: |

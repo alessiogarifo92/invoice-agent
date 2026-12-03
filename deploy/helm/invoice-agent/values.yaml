@@ -62,6 +62,8 @@ setup:
   # The synthetic master data (vendors, POs, contracts), from a ConfigMap you create from
   # data/seed/master.json (key master.json). Empty: the master-data step is skipped.
   masterDataConfigMap: ""
+  # How long the first step waits for the database to accept connections.
+  waitForDatabaseSeconds: 180
   backoffLimit: 6
   activeDeadlineSeconds: 600
   resources: {}
