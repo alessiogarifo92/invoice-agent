@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "invoice-agent.fullname" . }}-worker
+  labels:
+    {{- include "invoice-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "invoice-agent.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "invoice-agent.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
+      {{- with .Values.worker.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        # Same image as the api, only the command differs. No probe: the process exits 1 if its
+        # worker thread dies and 2 without an LLM key, so the kubelet restarts it.
+        - name: worker
+          image: {{ include "invoice-agent.apiImage" . }}
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+          command: ["python", "-m", "app.jobs.worker"]
+          env:
+            {{- include "invoice-agent.appEnv" . | nindent 12 }}
+          {{- include "invoice-agent.appEnvFrom" . | nindent 10 }}
+          {{- with .Values.worker.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.worker.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- include "invoice-agent.tmpMount" . | nindent 12 }}
+      volumes:
+        {{- include "invoice-agent.tmpVolume" . | nindent 8 }}

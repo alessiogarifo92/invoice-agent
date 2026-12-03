@@ -1,0 +1,50 @@
+{{- if .Values.route.enabled }}
+{{- $fullname := include "invoice-agent.fullname" . }}
+{{- range $component, $port := dict "frontend" 8080 "api" 8000 }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-{{ $component }}
+  labels:
+    {{- include "invoice-agent.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  parentRefs:
+    - name: {{ $.Values.route.parentRef.name }}
+      {{- with $.Values.route.parentRef.namespace }}
+      namespace: {{ . }}
+      {{- end }}
+      {{- with $.Values.route.parentRef.sectionName }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ index $.Values.route.hosts $component | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ $fullname }}-{{ $component }}
+          port: {{ $port }}
+{{- end }}
+{{- end }}
+{{- if .Values.gateway.create }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ .Values.route.parentRef.name }}
+  labels:
+    {{- include "invoice-agent.labels" . | nindent 4 }}
+spec:
+  gatewayClassName: {{ .Values.gateway.className }}
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: {{ .Values.gateway.port }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+{{- end }}

@@ -1,0 +1,45 @@
+{{- /* `helm test`: the api is live and ready (database reachable) and the frontend serves the app. */}}
+{{- $fullname := include "invoice-agent.fullname" . }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $fullname }}-test-endpoints
+  labels:
+    {{- include "invoice-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  containers:
+    # The api image has Python, so the test needs no extra image.
+    - name: endpoints
+      image: {{ include "invoice-agent.apiImage" . }}
+      imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+      command:
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          checks = [
+              ("http://{{ $fullname }}-api:8000/healthz", b'"ok"'),
+              ("http://{{ $fullname }}-api:8000/readyz", None),
+              ("http://{{ $fullname }}-frontend:8080/", b'<div id="app"'),
+              ("http://{{ $fullname }}-frontend:8080/config.js", b"__APP_CONFIG__"),
+          ]
+          failed = 0
+          for url, expected in checks:
+              try:
+                  with urllib.request.urlopen(url, timeout=10) as response:
+                      body = response.read()
+                      ok = response.status == 200 and (expected is None or expected in body)
+              except Exception as exc:
+                  ok, body = False, repr(exc).encode()
+              print(("PASS " if ok else "FAIL ") + url, flush=True)
+              failed += not ok
+          sys.exit(1 if failed else 0)
+      volumeMounts:
+        {{- include "invoice-agent.tmpMount" . | nindent 8 }}
+  volumes:
+    {{- include "invoice-agent.tmpVolume" . | nindent 4 }}

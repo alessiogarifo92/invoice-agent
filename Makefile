@@ -1,4 +1,4 @@
-.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 up migrate seed load-master
+.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 up migrate seed load-master chart-lint kind-up
 
 SEED ?= 20261110
 
@@ -56,3 +56,18 @@ migrate:
 # Owner connection (OWNER_DATABASE_URL); optional MASTER=path, default data/seed/master.json.
 load-master:
 	cd backend && uv run python scripts/load_master_data.py $(MASTER)
+
+# Helm chart (K2): render tests (python3 with PyYAML), lint both values files and validate the rendered manifests (Gateway API kinds
+# against the CRDs catalog). Needs helm and kubeconform.
+CHART := deploy/helm/invoice-agent
+KUBECONFORM_SCHEMAS := -schema-location default -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+chart-lint:
+	python3 deploy/helm/tests/render_test.py
+	helm lint --strict $(CHART)
+	helm lint --strict $(CHART) -f $(CHART)/values-kind.yaml
+	helm template invoice-agent $(CHART) | kubeconform -strict -summary $(KUBECONFORM_SCHEMAS)
+	helm template invoice-agent $(CHART) -f $(CHART)/values-kind.yaml | kubeconform -strict -summary $(KUBECONFORM_SCHEMAS)
+
+# The whole stack on a local kind cluster; see deploy/kind/up.sh.
+kind-up:
+	bash deploy/kind/up.sh

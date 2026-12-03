@@ -1,0 +1,98 @@
+{{- /*
+Database setup before every install and upgrade (the db-setup workflow, in the cluster): each
+step is idempotent, and they run in order as init containers so a failure names its step.
+It runs on the owner connection and is the only pod that sees OWNER_DATABASE_URL. With the
+in-cluster Postgres, the first attempts can fail while it starts: the Job retries with backoff.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "invoice-agent.fullname" . }}-setup
+  labels:
+    {{- include "invoice-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: setup
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    # Kept after success so its logs can be read; replaced on the next install or upgrade.
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.setup.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.setup.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "invoice-agent.labels" . | nindent 8 }}
+        app.kubernetes.io/component: setup
+    spec:
+      restartPolicy: Never
+      {{- with .Values.api.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $env := include "invoice-agent.setupEnv" . }}
+      initContainers:
+        # Waits for the database (the in-cluster one is still starting on a first install), so the
+        # Job's retries are kept for real failures. The URL is never printed.
+        - name: wait-for-db
+          image: {{ include "invoice-agent.apiImage" . }}
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time
+              import psycopg
+              url = os.environ["OWNER_DATABASE_URL"].strip().replace("postgresql+psycopg://", "postgresql://", 1)
+              deadline = time.monotonic() + {{ .Values.setup.waitForDatabaseSeconds }}
+              while True:
+                  try:
+                      psycopg.connect(url, connect_timeout=5).close()
+                      print("database is reachable", flush=True)
+                      break
+                  except psycopg.OperationalError as exc:
+                      if time.monotonic() > deadline:
+                          print(f"database not reachable: {type(exc).__name__}", file=sys.stderr)
+                          sys.exit(1)
+                      time.sleep(2)
+          {{- $env | nindent 10 }}
+          volumeMounts:
+            {{- include "invoice-agent.tmpMount" . | nindent 12 }}
+        - name: migrate
+          image: {{ include "invoice-agent.apiImage" . }}
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+          command: ["alembic", "upgrade", "head"]
+          {{- $env | nindent 10 }}
+          volumeMounts:
+            {{- include "invoice-agent.tmpMount" . | nindent 12 }}
+        - name: app-role
+          image: {{ include "invoice-agent.apiImage" . }}
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+          command: ["python", "scripts/create_app_role.py"]
+          {{- $env | nindent 10 }}
+          volumeMounts:
+            {{- include "invoice-agent.tmpMount" . | nindent 12 }}
+      containers:
+        - name: master-data
+          image: {{ include "invoice-agent.apiImage" . }}
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+          {{- if .Values.setup.masterDataConfigMap }}
+          command: ["python", "scripts/load_master_data.py", "/master/master.json"]
+          {{- else }}
+          command: ["python", "-c", "print('setup.masterDataConfigMap is empty: master data not loaded')"]
+          {{- end }}
+          {{- $env | nindent 10 }}
+          volumeMounts:
+            {{- include "invoice-agent.tmpMount" . | nindent 12 }}
+            {{- if .Values.setup.masterDataConfigMap }}
+            - name: master-data
+              mountPath: /master
+              readOnly: true
+            {{- end }}
+      volumes:
+        {{- include "invoice-agent.tmpVolume" . | nindent 8 }}
+        {{- if .Values.setup.masterDataConfigMap }}
+        - name: master-data
+          configMap:
+            name: {{ .Values.setup.masterDataConfigMap }}
+        {{- end }}

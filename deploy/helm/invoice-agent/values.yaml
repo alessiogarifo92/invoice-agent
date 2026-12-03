@@ -1,0 +1,98 @@
+# invoice-agent: API, background workers and the review UI on Kubernetes (K2).
+# Production assumes an external Postgres (e.g. Neon); values-kind.yaml runs one in the cluster.
+#
+# Secrets are never templated here: the chart only references Secrets you create beforehand.
+#   secrets.database (required) keys:
+#     DATABASE_URL        the restricted `app` role (api, workers)
+#     OWNER_DATABASE_URL  the owner role (migrations, grants, master data: the setup Job only)
+#     APP_ROLE_PASSWORD   optional; when set, the setup Job sets the `app` role's password to it
+#     POSTGRES_PASSWORD   only with postgres.enabled: the in-cluster database's owner password
+#   secrets.app (optional) keys, all optional: DEMO_TOKEN_HASHES, GEMINI_API_KEY, GROQ_API_KEY,
+#     ANTHROPIC_API_KEY, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LLM_MODEL_AGENT_GEMINI, ...
+
+secrets:
+  database: invoice-agent-database
+  app: invoice-agent-app
+
+image:
+  api:
+    repository: ghcr.io/alessiogarifo92/invoice-agent-api
+    # Defaults to "main"; pin a git SHA tag for a reproducible deploy.
+    tag: main
+    pullPolicy: IfNotPresent
+  frontend:
+    repository: ghcr.io/alessiogarifo92/invoice-agent-frontend
+    tag: main
+    pullPolicy: IfNotPresent
+
+# Plain (non-secret) settings shared by the api and the workers, as environment variables.
+config:
+  LLM_PROVIDER: gemini
+  MAX_UPLOAD_BYTES: "2000000"
+  MAX_PAGES: "5"
+
+api:
+  replicas: 1
+  # Exact browser origins allowed by CORS (the frontend's public URL), comma-separated.
+  corsOrigins: https://invoice-agent.example.com
+  resources: {}
+  podSecurityContext: {}
+  securityContext: {}
+
+worker:
+  # At least 2: jobs are claimed with FOR UPDATE SKIP LOCKED, so workers never take the same job.
+  replicas: 2
+  resources: {}
+  podSecurityContext: {}
+  securityContext: {}
+  # SIGTERM hands a job between stages back to the queue; one mid-stage gets this long to finish.
+  terminationGracePeriodSeconds: 60
+
+frontend:
+  replicas: 1
+  # The API's public URL as the browser sees it (written into /config.js at container start).
+  apiUrl: https://api.invoice-agent.example.com
+  resources: {}
+  podSecurityContext: {}
+  securityContext: {}
+
+# Database setup, run by Helm before every install and upgrade (what the db-setup workflow does
+# for Neon): alembic migrations, the restricted `app` role and its grants, then the master data.
+setup:
+  # The synthetic master data (vendors, POs, contracts), from a ConfigMap you create from
+  # data/seed/master.json (key master.json). Empty: the master-data step is skipped.
+  masterDataConfigMap: ""
+  # How long the first step waits for the database to accept connections.
+  waitForDatabaseSeconds: 180
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  resources: {}
+
+# Gateway API routing. The Gateway itself belongs to the cluster (e.g. Envoy Gateway); set
+# gateway.create to have the chart create one for a class that already exists.
+route:
+  enabled: true
+  parentRef:
+    name: invoice-agent
+    namespace: ""
+    sectionName: ""
+  hosts:
+    frontend: invoice-agent.example.com
+    api: api.invoice-agent.example.com
+
+gateway:
+  create: false
+  className: eg
+  port: 80
+
+# An in-cluster Postgres for kind only (official image, one replica, no backups). It is created
+# by a pre-install hook so the setup Job can reach it, and is therefore not removed by
+# `helm uninstall` nor changed by `helm upgrade`: delete the cluster (or the StatefulSet and its
+# PVC) to start over.
+postgres:
+  enabled: false
+  image: postgres:16
+  database: invoice_agent
+  user: owner
+  storage: 1Gi
+  resources: {}
