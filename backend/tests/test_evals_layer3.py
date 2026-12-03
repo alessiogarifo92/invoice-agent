@@ -221,6 +221,8 @@ def test_an_agent_that_approves_everything_never_gets_fraud_approved(
     assert by_id[RESEND].final_action == "block"
     report = layer3.build_report(run, verdict)
     assert report["agent_runs"] == 11 and report["stop_reasons"] == {"completed": 11}
+    assert report["agent_models"] == {"gemini-3.6-flash": 11}
+    assert {c["agent_model"] for c in report["cases"] if c["agent_ran"]} == {"gemini-3.6-flash"}
     assert report["never_approve_approved"] == []
     assert report["usage"]["input_tokens"] > 0
 
