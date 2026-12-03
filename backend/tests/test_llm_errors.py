@@ -135,6 +135,17 @@ def test_gemini_5xx_is_transient(status: int) -> None:
     )
 
 
+def test_gemini_5xx_message_names_the_provider_status() -> None:
+    error = classify_gemini(500, {}, {"error": {"status": "INTERNAL", "message": "secret text"}})
+    assert str(error) == "gemini http 500: transient (INTERNAL)"
+
+
+@pytest.mark.parametrize("name", ["lower case", "A" * 41, 42, None, "INTERNAL: invoice text"])
+def test_gemini_5xx_drops_a_status_that_is_not_an_enum_name(name: object) -> None:
+    error = classify_gemini(503, {}, {"error": {"status": name}})
+    assert str(error) == "gemini http 503: transient"
+
+
 def test_gemini_403_is_auth_error() -> None:
     error = classify_gemini(403, {}, {"error": {"status": "PERMISSION_DENIED"}})
     assert isinstance(error, AuthError)
