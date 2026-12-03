@@ -7,6 +7,7 @@
 #     OWNER_DATABASE_URL  the owner role (migrations, grants, master data: the setup Job only)
 #     APP_ROLE_PASSWORD   optional; when set, the setup Job sets the `app` role's password to it
 #     POSTGRES_PASSWORD   only with postgres.enabled: the in-cluster database's owner password
+#     EVAL_ADMIN_DATABASE_URL  optional, for the Layer-3 eval: may CREATE DATABASE
 #   secrets.app (optional) keys, all optional: DEMO_TOKEN_HASHES, GEMINI_API_KEY, GROQ_API_KEY,
 #     ANTHROPIC_API_KEY, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LLM_MODEL_AGENT_GEMINI, ...
 
@@ -22,6 +23,11 @@ image:
     pullPolicy: IfNotPresent
   frontend:
     repository: ghcr.io/alessiogarifo92/invoice-agent-frontend
+    tag: main
+    pullPolicy: IfNotPresent
+  # The API image plus data/seed and evals/baseline.json (evals/Dockerfile), for the eval CronJobs.
+  eval:
+    repository: ghcr.io/alessiogarifo92/invoice-agent-eval
     tag: main
     pullPolicy: IfNotPresent
 
@@ -120,6 +126,33 @@ postgres:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 512Mi}
 
+# Eval CronJobs (K4). Layer 1 (rules and matching, no LLM, no database) runs nightly and exits
+# non-zero on a regression, so its Job shows Failed. Layers 2 and 3 spend LLM quota: suspended,
+# run on demand with
+#   kubectl create job --from=cronjob/<release>-eval-layer2 eval-l2-$(date +%s)
+# Layer 3 also needs EVAL_ADMIN_DATABASE_URL in secrets.database: a Postgres URL allowed to
+# CREATE DATABASE (it works in a throwaway database it drops at the end).
+evals:
+  enabled: true
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 768Mi}
+  layer1:
+    schedule: "17 3 * * *"
+    suspend: false
+    activeDeadlineSeconds: 900
+  layer2:
+    schedule: "41 4 * * 0"
+    suspend: true
+    activeDeadlineSeconds: 1800
+    limit: 25
+  layer3:
+    schedule: "53 4 * * 0"
+    suspend: true
+    activeDeadlineSeconds: 3600
+    limit: 15
+  historyLimit: 3
+
 # Voluntary disruptions (node drain, cluster upgrade) keep at least one api and one worker up.
 podDisruptionBudget:
   enabled: true
@@ -128,9 +161,10 @@ podDisruptionBudget:
 # NetworkPolicies (K3): everything the chart runs is denied by default, in and out, then:
 #   - DNS to kube-dns, for every pod;
 #   - into api and frontend: from the Gateway's namespace (ingressNamespace) and the helm test;
-#   - into postgres (in-cluster): from api, worker and the setup Job only;
-#   - api and worker out to HTTPS outside the cluster (Langfuse; the LLM providers for the worker);
-#   - with an external database, api, worker and the setup Job out to its port.
+#   - into postgres (in-cluster): from api, worker, the setup Job and the LLM evals only;
+#   - api, worker and the LLM evals out to HTTPS outside the cluster (Langfuse, LLM providers);
+#   - with an external database, api, worker, the setup Job and the LLM evals out to its port.
+# The Layer-1 eval (eval-offline) gets DNS only.
 # Kubernetes NetworkPolicy matches IPs, not host names: "only the LLM providers" is enforced as
 # "TCP 443 to public addresses". Naming hosts needs a CNI with FQDN policies (e.g. Cilium).
 networkPolicy:
