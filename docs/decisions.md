@@ -275,6 +275,13 @@ The Vue app is static on Cloudflare Pages and calls the API through a CORS allow
 
 ## Kubernetes track
 
+Epic #27, K1-K6. Why: show the same app run as a production-shaped Kubernetes workload (separate API and worker, Helm, Gateway API, hardening, NetworkPolicies, scheduled evals, an end-to-end test in CI) without changing what the hosted demo costs.
+
+- Summary (K6, 2026-12-03):
+  - Where it runs: a local kind cluster and the CI runner only. The hosted demo stays on Render, Neon and Cloudflare Pages; no managed Kubernetes is used.
+  - Cost: **$0**. kind runs on the developer's machine or a GitHub-hosted runner (free for a public repository); the images are on GHCR (free for public images); Envoy Gateway, Helm and every scanner are open source. A managed cluster was not adopted: even the cheapest options bill for nodes or a control plane, which breaks the "no fixed paid services" constraint.
+  - Choices, one line each: one image for the API and the worker (K1); a Helm chart with a pre-install setup Job and in-cluster Postgres for kind only (K2); Pod Security `restricted`, default-deny NetworkPolicies, PDBs, kube-linter and trivy in CI (K3); eval CronJobs, LLM layers suspended (K4); Envoy Gateway and an upload smoke test in a 15-minute CI job, a live-LLM variant behind the `k8s-live` label (K5); the README quickstart and a Kubernetes architecture diagram (K6).
+  - Quickstart: `bash deploy/kind/up.sh`, then `bash deploy/kind/smoke.sh`, then the inbox at `http://invoice-agent.localhost:8080` (README, "Run on Kubernetes").
 - K1 (2026-12-02), container images and the standalone worker:
   - One image for the API and the worker (`backend/Dockerfile`); only the command differs. Worker: `python -m app.jobs.worker`. It runs until SIGTERM or SIGINT, then calls the same `stop()` as the lifespan: a job between stages goes back to the queue at once, one in the middle of a stage gets stop()'s 10 s to finish it, else its lease expires and another worker resumes it. Exit 0 after a signal; exit 2, with "worker not started", when no LLM provider is configured (the lifespan's rule); exit 1 if the worker thread ends on its own, so the orchestrator restarts the pod. The pod's termination grace period should exceed 10 s.
   - `WORKER_ENABLED` stays for the single-process Render deploy. A standalone worker normally runs with `WORKER_ENABLED=false` on the API (compose does). Both at once against one database is safe (jobs are claimed with `FOR UPDATE SKIP LOCKED` and leased), it only means two workers.

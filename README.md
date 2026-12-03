@@ -64,6 +64,8 @@ Layer 1 runs on every push (`make eval-l1`); Layers 2 and 3 run on demand in CI,
 | Frontend | Cloudflare Pages | Free |
 | Tracing | Langfuse Cloud | Hobby (free) |
 
+The Kubernetes setup below runs on a local kind cluster, so it adds no cost.
+
 A daily-quota error is never retried: the invoice waits in `awaiting_quota` and the UI says the demo budget is used up for today. Groq and Anthropic are optional fallbacks, both off by default.
 
 ## Run it locally
@@ -108,6 +110,63 @@ make verify
 
 Runs ruff, mypy (strict) and pytest for the backend, ESLint, vue-tsc, Vitest and Playwright (desktop and Pixel 7) for the frontend, the synthetic-data generator's checks, and the Layer 1 eval.
 
+## Run on Kubernetes
+
+The same images run on a local [kind](https://kind.sigs.k8s.io/) cluster through a Helm chart ([`deploy/helm/invoice-agent`](deploy/helm/invoice-agent)), with the API and the worker as separate Deployments, ingress through the Gateway API, and every pod hardened to Pod Security `restricted`. It costs nothing: kind runs on your machine. The hosted demo stays on the free Render / Neon / Cloudflare stack above.
+
+Requirements: Docker (with about 4 GB of memory), [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation), [kubectl](https://kubernetes.io/docs/tasks/tools/), [Helm](https://helm.sh/docs/intro/install/) 3 and `openssl`, plus port 8080 free on `127.0.0.1`.
+
+Clone the repository:
+
+```bash
+git clone https://github.com/alessiogarifo92/invoice-agent.git && cd invoice-agent
+```
+
+From the repository root, create the cluster and install everything (Envoy Gateway, the three images built locally, Postgres, the chart, `helm test`). The first run takes about 5 minutes and is safe to repeat:
+
+```bash
+bash deploy/kind/up.sh
+```
+
+Still in the repository root, upload a seed invoice through the Gateway and check that a worker picks it up and the audit chain verifies:
+
+```bash
+bash deploy/kind/smoke.sh
+```
+
+Open the inbox at http://invoice-agent.localhost:8080. Uploads and decisions need the demo token that `up.sh` wrote to `deploy/kind/.demo-token` (git-ignored). If your browser does not resolve `*.localhost`, add `127.0.0.1 invoice-agent.localhost api.invoice-agent.localhost` to your hosts file.
+
+Without a key the workers start with a placeholder: uploads are accepted and claimed, then extraction fails. For the whole pipeline, export a free [Gemini API key](https://aistudio.google.com/apikey) as `GEMINI_API_KEY` before the **first** `up.sh` (the Secret is created once), and run `LIVE=1 bash deploy/kind/smoke.sh` to wait for a proposal. To start over, delete the cluster:
+
+```bash
+kind delete cluster --name invoice-agent
+```
+
+```mermaid
+flowchart LR
+    B[Browser] -->|127.0.0.1:8080| E
+    subgraph cluster["kind cluster"]
+        subgraph egs["envoy-gateway-system"]
+            E[Envoy proxy<br/>NodePort 30080]
+        end
+        subgraph ns["invoice-agent namespace: Pod Security restricted, default-deny NetworkPolicies"]
+            E -->|invoice-agent.localhost| F[frontend<br/>nginx, 1 pod]
+            E -->|api.invoice-agent.localhost| A[api<br/>FastAPI, 2 pods, PDB]
+            W[worker<br/>2 pods, PDB]
+            S[setup Job<br/>migrate, app role,<br/>master data]
+            C[eval CronJobs<br/>Layer 1 nightly,<br/>Layers 2-3 suspended]
+            P[(Postgres 16<br/>StatefulSet)]
+            A --> P
+            W --> P
+            S --> P
+        end
+    end
+    W -->|TCP 443| L[LLM provider<br/>Gemini]
+    A -->|TCP 443| T[Langfuse]
+```
+
+The API and the worker share one image and the Postgres job queue; nothing else connects them. Only the Gateway's namespace reaches the api and the frontend, only api, worker, setup and the LLM evals reach Postgres, and only api, worker and the LLM evals leave the cluster, on TCP 443. CI runs all of this on every PR that touches the backend, the frontend or `deploy/` ([`k8s.yml`](.github/workflows/k8s.yml), under 3 minutes); the decisions and their trade-offs are in [`docs/decisions.md`](docs/decisions.md#kubernetes-track).
+
 ## Security notes
 
 - **Synthetic data only.** The free LLM tier may use inputs to improve the provider's models, which is acceptable only because nothing here is real. Do not upload real invoices to the demo.
@@ -124,6 +183,7 @@ Runs ruff, mypy (strict) and pytest for the backend, ESLint, vue-tsc, Vitest and
 | `frontend/` | Vue 3 + Vite review UI |
 | `synth/` | synthetic invoice and master-data generator |
 | `data/seed/` | the generated dataset (63 invoices) |
+| `deploy/` | Helm chart, kind scripts (`up.sh`, `smoke.sh`) and the Gateway setup |
 | `docs/decisions.md` | every product, stack and architecture decision, with amendments |
 | `docs/deploy.md` | deploy runbook for Neon, Render and Cloudflare Pages |
 | `DESIGN.md` | the UI design system |
