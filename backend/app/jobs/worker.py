@@ -1,7 +1,11 @@
-"""The worker: a background thread in the web process that claims jobs and runs the pipeline.
+"""The worker: a background thread that claims jobs and runs the pipeline.
 
-Phase 3, A2. One thread per process (Render Free has one instance and 512 MB), started by
-the FastAPI lifespan when WORKER_ENABLED is set, off by default (tests, local runs).
+Phase 3, A2. One thread per process. Two ways to run it, from the same image:
+- in the web process (Render Free has one instance and 512 MB): started by the FastAPI
+  lifespan when WORKER_ENABLED is set, off by default (tests, local runs);
+- on its own (K1, Kubernetes and compose): `python -m app.jobs.worker`, see main().
+Both at once against one database is safe (jobs are claimed with SKIP LOCKED and leased),
+just rarely intended: a standalone worker normally runs with WORKER_ENABLED=false on the API.
 
 - The expired-lease sweep runs lazily: on the worker's first loop, never during app startup
   (/healthz and startup must not touch the database), then every `sweep_interval_s`.
@@ -17,11 +21,13 @@ the FastAPI lifespan when WORKER_ENABLED is set, off by default (tests, local ru
 
 import os
 import secrets
+import signal
 import socket
+import sys
 import threading
 import time
 from datetime import datetime
-from types import TracebackType
+from types import FrameType, TracebackType
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
@@ -30,14 +36,15 @@ from sqlalchemy import Connection, Engine, create_engine, text
 from app.agent import Agent, triage
 from app.agent.triage import TriageAgent
 from app.audit import append_event
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db import normalize_url
 from app.jobs import queue
 from app.jobs.pipeline import Stopping, run_pipeline
 from app.llm.errors import QuotaUnavailable
-from app.llm.gateway import LLMGateway, build_gateway, mark_awaiting_quota
+from app.llm.gateway import GatewayConfigError, LLMGateway, build_gateway, mark_awaiting_quota
 from app.llm.ledger import SqlLedger
 from app.llm.types import Limits
+from app.observability import build_tracer_provider
 
 ACTOR = queue.ACTOR
 
@@ -316,3 +323,54 @@ def build_worker(settings: Settings, tracer: Tracer | None = None) -> Worker:
         max_attempts=settings.worker_max_attempts,
         retry_backoff_s=settings.worker_retry_backoff_s,
     )
+
+
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+
+def main(settings: Settings | None = None, *, check_interval_s: float = 1.0) -> int:
+    """The standalone worker: run until SIGTERM or SIGINT, then stop like the lifespan does.
+
+    Exit codes: 0 after a signal (a job between stages is back in the queue; one in the middle
+    of a stage finishes it within stop()'s timeout, or its lease expires and another worker
+    resumes it); 2 when no LLM provider is configured, the same rule that keeps the in-process
+    worker from starting; 1 if the worker thread ends on its own, so the orchestrator restarts
+    the process instead of keeping an idle one alive.
+    """
+    settings = settings or get_settings()
+    # LLM spans go to Langfuse through the worker's own provider, as in the API lifespan.
+    provider = build_tracer_provider(settings)
+    tracer = provider.get_tracer("invoice-agent.llm") if provider is not None else None
+    try:
+        worker = build_worker(settings, tracer=tracer)
+    except GatewayConfigError as exc:
+        print(f"worker not started: {exc}", file=sys.stderr, flush=True)
+        if provider is not None:
+            provider.shutdown()
+        return 2
+
+    stopping = threading.Event()
+
+    def request_stop(signum: int, frame: FrameType | None) -> None:
+        _log(f"{signal.Signals(signum).name} received, stopping")
+        stopping.set()
+
+    previous = {signum: signal.signal(signum, request_stop) for signum in STOP_SIGNALS}
+    try:
+        worker.start()
+        while not stopping.wait(check_interval_s):
+            if not worker.is_alive():
+                print("worker: the worker thread exited on its own", file=sys.stderr, flush=True)
+                return 1
+        worker.stop()
+        return 0
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        worker.engine.dispose()
+        if provider is not None:
+            provider.shutdown()  # flushes the spans still in the batch
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

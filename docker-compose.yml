@@ -17,17 +17,45 @@ services:
 
   api:
     build: ./backend
+    image: invoice-agent-api:local
     environment:
       OWNER_DATABASE_URL: postgresql+psycopg://owner:owner@db:5432/invoice_agent
       DATABASE_URL: postgresql+psycopg://owner:owner@db:5432/invoice_agent
-      CORS_ORIGINS: http://localhost:5173
+      CORS_ORIGINS: http://localhost:5173,http://localhost:8080
       # From .env (git-ignored); empty means uploads and decisions are 401.
       DEMO_TOKEN_HASHES: ${DEMO_TOKEN_HASHES:-}
+      # The pipeline runs in the worker service below, not in this process (K1).
+      WORKER_ENABLED: "false"
+    # As in Kubernetes: read-only root filesystem, writable /tmp only.
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+
+  # The standalone worker (K1): the API's image, another command. Without an LLM key it exits
+  # with code 2 ("worker not started"); put GEMINI_API_KEY in .env (git-ignored) to run it.
+  # Running it next to an API with WORKER_ENABLED=true would also be safe (jobs are claimed
+  # with SKIP LOCKED), just two workers instead of one.
+  worker:
+    build: ./backend
+    image: invoice-agent-api:local
+    command: ["python", "-m", "app.jobs.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://owner:owner@db:5432/invoice_agent
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
 
   web:
     image: node:22-slim
@@ -39,6 +67,19 @@ services:
       VITE_API_URL: http://localhost:8000
     ports:
       - "5173:5173"
+
+  # The production frontend image (nginx, K1), configured at start-up by API_URL. Optional:
+  # docker compose --profile image up --build frontend  ->  http://localhost:8080
+  frontend:
+    profiles: ["image"]
+    build: ./frontend
+    environment:
+      API_URL: http://localhost:8000
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "8080:8080"
 
 volumes:
   pgdata:

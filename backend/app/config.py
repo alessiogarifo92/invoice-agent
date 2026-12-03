@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # token is handed to the demo user. Empty: no token is valid (uploads and decisions 401).
     demo_token_hashes: str = ""
     app_version: str = "0.1.0"
+    # GET /readyz (K1): how long the SELECT 1 on the app engine may take before the pod is
+    # reported not ready. The readiness probe's timeoutSeconds must be longer (the Kubernetes
+    # default is 1 s).
+    readyz_timeout_s: float = 2.0
 
     # Upload limits (phase 3 flow, step 1): PDF only, at most 2 MB and 5 pages.
     max_upload_bytes: int = 2_000_000
