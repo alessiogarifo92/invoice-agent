@@ -139,3 +139,18 @@ def test_default_ledger_is_sql_and_building_does_not_connect(
     finally:
         get_settings.cache_clear()
         get_engine.cache_clear()
+
+
+def test_the_agent_fallback_model_comes_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_MODEL_AGENT_GEMINI_FALLBACK", "gemini-3.5-flash-lite")
+    settings = Settings(_env_file=None, gemini_api_key=FAKE_KEY)  # type: ignore[call-arg]
+    gateway = build_gateway(settings, ledger=InMemoryLedger())
+    assert gateway.agent_models("gemini") == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    # Groq has no fallback agent model setting: one model only.
+    assert gateway.agent_models("groq") == ["openai/gpt-oss-120b"]
+
+
+def test_no_agent_fallback_model_by_default() -> None:
+    assert _build(gemini_api_key=FAKE_KEY).agent_models("gemini") == ["gemini-3.6-flash"]

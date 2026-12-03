@@ -42,7 +42,7 @@ Python (any OS): see the command in `.env.example` next to `DEMO_TOKEN_HASHES`.
 | `CORS_ORIGINS` | `https://invoice-agent-54f.pages.dev` (exact, no trailing `/`, no `*`) |
 | `WORKER_ENABLED` | `true` |
 | `DEMO_TOKEN_HASHES` | the HASH from step 2 (comma-separated for several tokens) |
-| `LLM_MODEL_AGENT_GEMINI` | `gemini-3.5-flash-lite` (the default `gemini-3.6-flash` is overloaded on the free tier; see the T11 amendment in `docs/decisions.md`) |
+| `LLM_MODEL_AGENT_GEMINI_FALLBACK` | `gemini-3.5-flash-lite`: the agent runs on the default `gemini-3.6-flash` and restarts on flash-lite when it is overloaded (free tier). Do not set `LLM_MODEL_AGENT_GEMINI`. See the #42 amendment in `docs/decisions.md` |
 | `LLM_PING_ON_STARTUP` | `true` only until the first Langfuse trace appears, then delete it |
 
 A key copied from a Windows-Notepad file may start with an invisible BOM; the app strips it,

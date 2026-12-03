@@ -460,6 +460,134 @@ def test_run_tools_non_quota_error_ends_the_loop_with_error() -> None:
     assert h.fallback is not None and h.fallback.calls == []
 
 
+# --- same-provider agent model fallback (#42) ---------------------------------------------
+
+LITE = "gemini-3.5-flash-lite"
+
+
+def _overloaded(n: int = 3) -> list[TransientError]:
+    # The first request plus MAX_RETRIES retries: the model is still overloaded after them.
+    return [TransientError("gemini", status=503) for _ in range(n)]
+
+
+def _spans_by_model(h: Harness) -> list[tuple[Any, Any]]:
+    return [
+        (s.attributes["gen_ai.request.model"], s.attributes["llm.model_fallback"])
+        for s in h.exporter.get_finished_spans()
+        if s.attributes is not None
+    ]
+
+
+def test_a_503_after_the_retries_restarts_the_loop_on_the_fallback_model() -> None:
+    restarts: list[int] = []
+    h = Harness(
+        _gemini(
+            _step(ToolCall("1", "get_vendor", {})),
+            *_overloaded(),
+            _step(ToolCall("2", "propose_payment", {"action": "block"})),
+        ),
+        _groq(),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    result = h.gateway.run_tools(
+        "agent",
+        "rules",
+        INVOICE_TEXT,
+        [LOOKUP, PROPOSE],
+        {"get_vendor": lambda args: {"name": "Acme"}},
+        "propose_payment",
+        Limits(),
+        on_restart=lambda: restarts.append(1),
+    )
+    assert result.stop_reason == "completed" and result.proposal == {"action": "block"}
+    # The proposal names the model that produced it, and its loop holds only its own calls.
+    assert result.provider == "gemini" and result.model == LITE
+    assert [r.call.name for r in result.tool_calls] == ["propose_payment"]
+    models = [c["model"] for c in h.primary.calls]
+    assert models == ["gemini-3.6-flash"] * 4 + [LITE]
+    # A fresh conversation: no history from the overloaded model crosses over.
+    assert h.primary.calls[-1]["history"] == []
+    assert restarts == [1] and h.fallback is not None and h.fallback.calls == []
+    assert h.sleeps == [1.0, 2.0]
+    assert [(r.model, r.status) for r in h.rows()] == [
+        ("gemini-3.6-flash", "ok"),
+        *[("gemini-3.6-flash", "error")] * 3,
+        (LITE, "ok"),
+    ]
+    assert _spans_by_model(h) == [("gemini-3.6-flash", False)] * 4 + [(LITE, True)]
+
+
+def test_a_per_minute_rate_limit_after_the_retries_also_moves_to_the_fallback_model() -> None:
+    limited = [
+        RateLimited("gemini", status=429, retry_after_s=5.0, from_provider=True) for _ in range(3)
+    ]
+    h = Harness(
+        _gemini(*limited, _step(ToolCall("p", "propose_payment", {"action": "clarify"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    result = _tools(h)
+    assert result.model == LITE and result.stop_reason == "completed"
+
+
+def test_a_daily_quota_goes_to_the_other_provider_never_to_the_fallback_model() -> None:
+    h = Harness(
+        _gemini(_step(ToolCall("1", "get_vendor", {})), _quota("gemini")),
+        _groq(_step(ToolCall("g", "propose_payment", {"action": "approve"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    result = _tools(h)
+    assert result.provider == "groq" and result.model == "openai/gpt-oss-120b"
+    assert LITE not in [c["model"] for c in h.primary.calls]
+
+
+def test_a_quota_on_the_fallback_model_still_goes_to_the_other_provider() -> None:
+    h = Harness(
+        _gemini(*_overloaded(), _quota("gemini")),
+        _groq(_step(ToolCall("g", "propose_payment", {"action": "approve"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    result = _tools(h)
+    assert result.provider == "groq" and result.stop_reason == "completed"
+    assert [c["model"] for c in h.primary.calls] == ["gemini-3.6-flash"] * 3 + [LITE]
+
+
+def test_without_a_fallback_model_a_503_still_ends_the_loop_with_error() -> None:
+    h = Harness(_gemini(*_overloaded()), _groq())
+    result = _tools(h)
+    assert result.stop_reason == "error" and result.error_class == "TransientError"
+    assert result.model == "gemini-3.6-flash" and len(h.primary.calls) == 3
+    assert h.fallback is not None and h.fallback.calls == []
+
+
+def test_a_fallback_model_that_is_overloaded_too_ends_the_loop_with_error() -> None:
+    h = Harness(_gemini(*_overloaded(6)), _groq(), llm_model_agent_gemini_fallback=LITE)
+    result = _tools(h)
+    assert result.stop_reason == "error" and result.model == LITE
+    assert h.fallback is not None and h.fallback.calls == []
+
+
+def test_a_fallback_model_equal_to_the_agent_model_is_ignored() -> None:
+    h = Harness(_gemini(*_overloaded()), llm_model_agent_gemini_fallback="gemini-3.6-flash")
+    assert h.gateway.agent_models("gemini") == ["gemini-3.6-flash"]
+    assert _tools(h).stop_reason == "error" and len(h.primary.calls) == 3
+
+
+def test_other_errors_do_not_move_to_the_fallback_model() -> None:
+    h = Harness(_gemini(AuthError("gemini", status=401)), llm_model_agent_gemini_fallback=LITE)
+    result = _tools(h)
+    assert result.stop_reason == "error" and [c["model"] for c in h.primary.calls] == [
+        "gemini-3.6-flash"
+    ]
+
+
+def test_extraction_never_uses_the_agent_fallback_model() -> None:
+    h = Harness(_gemini(*_overloaded()), llm_model_agent_gemini_fallback=LITE)
+    with pytest.raises(TransientError):
+        h.extract()
+    assert {c["model"] for c in h.primary.calls} == {"gemini-3.5-flash-lite"}
+    assert len(h.primary.calls) == 3
+
+
 def test_gemini_daily_reset_is_pacific_midnight() -> None:
     from datetime import UTC, datetime
 

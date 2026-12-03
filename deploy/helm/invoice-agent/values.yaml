@@ -34,6 +34,9 @@ image:
 # Plain (non-secret) settings shared by the api and the workers, as environment variables.
 config:
   LLM_PROVIDER: gemini
+  # The agent model (gemini-3.6-flash) is often overloaded on the free tier; on a 503 after
+  # its retries the agent restarts on this model (#42).
+  LLM_MODEL_AGENT_GEMINI_FALLBACK: gemini-3.5-flash-lite
   MAX_UPLOAD_BYTES: "2000000"
   MAX_PAGES: "5"
 

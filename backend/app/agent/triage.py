@@ -176,6 +176,7 @@ class TriageAgent:
             PROPOSE,
             self._limits,
             invoice_id=request.invoice_id,
+            on_restart=tools.restart,
         )
         return decide(result, tools.evidence)
 

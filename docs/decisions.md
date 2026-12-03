@@ -68,6 +68,14 @@ On the live service the agent's default model, `gemini-3.6-flash`, returned 503 
 - Measured before switching (eval-layer3, manual run with `agent_model=gemini-3.5-flash-lite`): 15/15 correct final actions, 0 never-approve cases approved, 0 under-escalated; 9 of 11 agent runs completed, 2 ended without a proposal and fell back to the rules; one agent "approve" was held at Clarify by the policy gate.
 - Follow-up ticket: an automatic agent-model fallback on overload, so the stronger model is used whenever it is available.
 
+### Amendment (#42, 2026-12-03): agent-model fallback on overload
+
+- New optional setting `LLM_MODEL_AGENT_GEMINI_FALLBACK` (Render, the Helm chart and eval-layer3: `gemini-3.5-flash-lite`). In the tool loop only, when the agent model still answers 5xx, or a per-minute 429, after its two retries, the gateway runs the loop again from the start on that model: a fresh conversation (thought signatures are per model) and fresh limits. Extraction never uses it.
+- Order: agent model, then the same provider's fallback model, then the other provider. A daily quota (or a 429 with no delay, treated as one) skips the same-provider model and goes straight to the other provider, as before: the quota is tracked per provider (`budget_state`). A fallback model that is overloaded too ends the loop with `error` (the rules' floor holds).
+- The agent's evidence restarts with the loop: the tools' results from the abandoned run are dropped, so a proposal can cite only what its own loop saw (a ref from the abandoned run counts as forged). Ref numbering continues, so no ref is reused within the run.
+- Which model produced the proposal: `processing_runs.agent_model`, the agent stage's stored output (`model`), each `llm_calls` row, and each `llm.agent` span (`gen_ai.request.model`, plus `llm.model_fallback=true` on the fallback model). eval-layer3 reports it per case.
+- Render: `LLM_MODEL_AGENT_GEMINI` removed (back to the default `gemini-3.6-flash`), `LLM_MODEL_AGENT_GEMINI_FALLBACK=gemini-3.5-flash-lite` added. A free Groq key as cross-provider margin stays a separate, optional user step.
+
 ## Phase 3 — Architecture
 
 Confirmed by the user on 2026-11-10, after one `architect` proposal and one `critic` review (cross-verification Mode A). The user accepted every recommendation below.

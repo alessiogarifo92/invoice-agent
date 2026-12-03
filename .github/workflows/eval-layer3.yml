@@ -13,6 +13,10 @@ on:
         description: "Gemini model for the triage agent (empty: the app default)"
         required: false
         default: ""
+      agent_fallback_model:
+        description: "Same-provider fallback agent model on overload (none: off)"
+        required: false
+        default: "gemini-3.5-flash-lite"
 
 permissions:
   contents: read
@@ -55,6 +59,8 @@ jobs:
       LLM_FALLBACK_PROVIDER: none
       # Manual runs can compare agent models; empty falls through to the settings default.
       AGENT_MODEL_INPUT: ${{ github.event.inputs.agent_model }}
+      # As on the live service (#42): the agent model, then flash-lite when it is overloaded.
+      AGENT_FALLBACK_INPUT: ${{ github.event.inputs.agent_fallback_model || 'gemini-3.5-flash-lite' }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -66,6 +72,9 @@ jobs:
         working-directory: backend
         run: |
           if [ -n "$AGENT_MODEL_INPUT" ]; then export LLM_MODEL_AGENT_GEMINI="$AGENT_MODEL_INPUT"; fi
+          if [ "$AGENT_FALLBACK_INPUT" != "none" ]; then
+            export LLM_MODEL_AGENT_GEMINI_FALLBACK="$AGENT_FALLBACK_INPUT"
+          fi
           uv run python -m app.evals.layer3 --seed-dir ../data/seed \
             --report ../evals/out/layer3-report.json
       - name: Upload the report

@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # (checked 2026-11-14) with strict structured outputs and tool use.
     llm_model_extract_gemini: str = "gemini-3.5-flash-lite"
     llm_model_agent_gemini: str = "gemini-3.6-flash"
+    # Optional second agent model on the same provider (#42): when the agent model is still
+    # overloaded (a 5xx, or a per-minute 429) after its retries, the tool loop runs
+    # again from the start on this model, before any other-provider fallback.
+    llm_model_agent_gemini_fallback: str | None = None
     llm_model_extract_groq: str = "openai/gpt-oss-20b"
     llm_model_agent_groq: str = "openai/gpt-oss-120b"
     # Anthropic models come from the environment only (no default model is assumed).
@@ -136,6 +140,11 @@ class Settings(BaseSettings):
             extract = self.llm_model_extract or extract
             agent = self.llm_model_agent or agent
         return extract, agent
+
+    def llm_agent_fallback_model(self, provider: str) -> str | None:
+        """The same-provider agent model to try when the agent model is overloaded, or None."""
+        model: str | None = getattr(self, f"llm_model_agent_{provider}_fallback", None)
+        return model or None
 
     def llm_daily_soft_cap(self, provider: str) -> int:
         cap: int = getattr(self, f"llm_daily_soft_cap_{provider}")

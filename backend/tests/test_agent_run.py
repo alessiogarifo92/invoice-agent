@@ -16,7 +16,7 @@ from app.agent.prompt import AGENT_SYSTEM_PROMPT
 from app.agent.tools import PROPOSE
 from app.agent.triage import STOPPED, TriageAgent
 from app.extraction.prompt import CLOSE_TAG, OPEN_TAG
-from app.llm.errors import AuthError, QuotaExhausted, QuotaUnavailable
+from app.llm.errors import AuthError, QuotaExhausted, QuotaUnavailable, TransientError
 from app.llm.gateway import LLMGateway
 from app.llm.ledger import SqlLedger
 from app.llm.types import AssistantTurn, Limits, ToolCall, ToolResultsTurn, Usage
@@ -254,6 +254,53 @@ def test_exhausted_quota_propagates_for_the_worker_to_park(
     )
     with pytest.raises(QuotaUnavailable):
         _agent(app_engine, provider)(request_for())
+
+
+def test_a_fallback_model_mid_loop_starts_afresh_with_only_its_own_evidence(
+    seeded: ScratchDatabase, app_engine: Engine, request_for: Any
+) -> None:
+    overloaded = [TransientError("gemini", status=503) for _ in range(3)]
+    provider = FakeProvider(
+        "gemini",
+        _turn(_call("get_vendor", 1)),
+        *overloaded,
+        _turn(_call("get_purchase_order", 2)),
+        _turn(_propose("block", "ev-t1-2")),
+    )
+    gateway = sql_gateway(
+        app_engine, provider, llm_model_agent_gemini_fallback="gemini-3.5-flash-lite"
+    )
+    decision = TriageAgent(app_engine, gateway, Limits(), ref_tag="t1")(request_for())
+
+    assert decision.action == "block" and decision.stop_reason == "completed"
+    assert decision.model == "gemini-3.5-flash-lite"
+    # The abandoned loop's vendor lookup is gone; numbering went on, so no ref is reused.
+    assert decision.returned_refs == ("ev-t1-2",)
+    assert decision.tool_calls == ("get_purchase_order", PROPOSE)
+    assert provider.calls[4]["history"] == []
+    assert rows(app_engine, "SELECT model, status FROM llm_calls ORDER BY id") == [
+        ("gemini-3.6-flash", "ok"),
+        *[("gemini-3.6-flash", "error")] * 3,
+        ("gemini-3.5-flash-lite", "ok"),
+        ("gemini-3.5-flash-lite", "ok"),
+    ]
+
+
+def test_a_ref_from_the_abandoned_loop_is_forged(
+    seeded: ScratchDatabase, app_engine: Engine, request_for: Any
+) -> None:
+    provider = FakeProvider(
+        "gemini",
+        _turn(_call("get_vendor", 1)),
+        *[TransientError("gemini", status=503) for _ in range(3)],
+        _turn(_propose("approve", "ev-t1-1")),
+    )
+    gateway = sql_gateway(
+        app_engine, provider, llm_model_agent_gemini_fallback="gemini-3.5-flash-lite"
+    )
+    decision = TriageAgent(app_engine, gateway, Limits(), ref_tag="t1")(request_for())
+    assert decision.action == "clarify" and decision.stop_reason == "forged_evidence"
+    assert decision.forged_refs == ("ev-t1-1",)
 
 
 def test_a_run_of_another_invoice_is_refused(
