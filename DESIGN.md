@@ -4,7 +4,7 @@ Direction **C "Case File"** (phase 3.5, decided 2026-11-10; rationale in `docs/d
 Reference canvas (private): https://claude.ai/artifact/KzzVogMqmcH6MgwDzg9pFP. The boards to build from are "C · Case File — Inbox" and "C · Case File — Review".
 
 ## Thesis
-Each invoice is a *case*, read top to bottom like a short report: what was proposed, the evidence, how the action was set, what the agent thinks, your decision, the audit chain. Narrative over density; one column of reading width; the PDF is a side drawer, not the main stage.
+Each invoice is a *case*, read top to bottom like a short report: what was proposed, the evidence, how the action was set, what the agent thinks, your decision, the audit chain. Narrative over density; one column of reading width; the PDF is a side panel, not the main stage. On wide windows (≥ 900 CSS px) it docks on the right without covering the case: the case stays readable and scrollable beside it, a vertical handle resizes it (drag, or arrows/Home/End; 360 px to 80% of the window; Narrow / Half / Wide presets), and the width is remembered per browser. Narrower windows, including a desktop at high zoom, open it full screen as a modal. "Open the PDF in a new tab" is always there (#38).
 
 ## Palette
 | Token | Hex | Use |
@@ -46,7 +46,7 @@ Action colours are never the only signal: every badge also carries its word (Blo
 | `dur-base` | 180ms | decision button selected state, drawer toggle |
 | `dur-slow` | 260ms | new audit stamp appearing (opacity + 8px translate) |
 | `ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | everything entering or changing |
-| `ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | drawer slide only |
+| `ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | drawer slide only (never while resizing: the width follows the pointer with no transition) |
 
 Never animated: the inbox list on load, the verdict headline, amounts, the waking/budget banners. Nothing scales from 0. `prefers-reduced-motion`: durations drop to 0 except colour changes.
 
