@@ -62,7 +62,9 @@ but saving the source file as plain "UTF-8" avoids the problem everywhere.
 2. Langfuse → project `invoice-agent` → a trace `llm.ping`. Then delete `LLM_PING_ON_STARTUP`.
 3. `https://invoice-agent-54f.pages.dev`: the inbox loads (empty at first).
 4. Submit an invoice with the demo token, e.g. `data/seed/invoices/INV-SEED-037.pdf` (IBAN
-   swap). Within ~1 min it reaches "Waiting for a person" with action Block.
+   swap). Within ~1 min it reaches "Waiting for a person" with action Clarify (flag
+   `iban_not_current`). A flag-free invoice such as `INV-SEED-001` is proposed for Approve
+   without calling the agent; `INV-SEED-002` exercises the agent (rationale mentions the PO).
 5. Record a decision; then `…/audit/verify` → `ok: true` and the event count went up.
 6. Without the token, uploading must fail with "token required" (401).
 

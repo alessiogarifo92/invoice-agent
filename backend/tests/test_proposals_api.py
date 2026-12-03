@@ -270,9 +270,23 @@ def test_decision_with_a_stale_if_match_is_412(
     client: TestClient, app_engine: Engine, clean: Case
 ) -> None:
     etag = _etag(client, clean.proposal_id)
-    for stale in (f'"{clean.proposal_id}.0"', f"W/{etag}", etag.strip('"'), '"other"'):
+    for stale in (
+        f'"{clean.proposal_id}.0"',
+        f'W/"{clean.proposal_id}.0"',
+        etag.strip('"'),
+        '"other"',
+    ):
         _assert_error(_decide(client, clean.proposal_id, "approve", stale), 412, "stale_proposal")
     _assert_untouched(app_engine, clean)
+
+
+def test_decision_with_the_weak_form_of_the_current_etag_lands(
+    client: TestClient, clean: Case
+) -> None:
+    # What a browser sends on Render: the edge weakened the ETag while compressing.
+    etag = _etag(client, clean.proposal_id)
+    response = _decide(client, clean.proposal_id, "approve", f"W/{etag}")
+    assert response.status_code == 200, response.text
 
 
 def test_if_match_may_list_several_etags(client: TestClient, clean: Case) -> None:
