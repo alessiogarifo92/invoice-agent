@@ -12,6 +12,7 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
   restartPolicy: Never
+  {{- include "invoice-agent.podSecurity" . | nindent 2 }}
   containers:
     # The api image has Python, so the test needs no extra image.
     - name: endpoints
@@ -39,6 +40,10 @@ spec:
               print(("PASS " if ok else "FAIL ") + url, flush=True)
               failed += not ok
           sys.exit(1 if failed else 0)
+      securityContext:
+        {{- toYaml .Values.containerSecurityContext | nindent 8 }}
+      resources:
+        {{- toYaml .Values.setup.resources | nindent 8 }}
       volumeMounts:
         {{- include "invoice-agent.tmpMount" . | nindent 8 }}
   volumes:

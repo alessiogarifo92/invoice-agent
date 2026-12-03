@@ -31,20 +31,36 @@ config:
   MAX_UPLOAD_BYTES: "2000000"
   MAX_PAGES: "5"
 
+# Pod hardening (K3), applied to every pod the chart creates, the in-cluster Postgres and the
+# helm test included. It satisfies Pod Security Admission `restricted`: label the namespace
+#   pod-security.kubernetes.io/enforce=restricted   (deploy/kind/up.sh does).
+# The images run as numeric non-root users and write only to /tmp, an emptyDir in every pod.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
 api:
-  replicas: 1
+  # Two, so the PodDisruptionBudget lets a node drain without taking the API down.
+  replicas: 2
   # Exact browser origins allowed by CORS (the frontend's public URL), comma-separated.
   corsOrigins: https://invoice-agent.example.com
-  resources: {}
-  podSecurityContext: {}
-  securityContext: {}
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {cpu: "1", memory: 512Mi}
 
 worker:
   # At least 2: jobs are claimed with FOR UPDATE SKIP LOCKED, so workers never take the same job.
   replicas: 2
-  resources: {}
-  podSecurityContext: {}
-  securityContext: {}
+  # pdfplumber runs here: more memory than the API.
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 768Mi}
   # SIGTERM hands a job between stages back to the queue; one mid-stage gets this long to finish.
   terminationGracePeriodSeconds: 60
 
@@ -52,9 +68,9 @@ frontend:
   replicas: 1
   # The API's public URL as the browser sees it (written into /config.js at container start).
   apiUrl: https://api.invoice-agent.example.com
-  resources: {}
-  podSecurityContext: {}
-  securityContext: {}
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 250m, memory: 64Mi}
 
 # Database setup, run by Helm before every install and upgrade (what the db-setup workflow does
 # for Neon): alembic migrations, the restricted `app` role and its grants, then the master data.
@@ -66,7 +82,10 @@ setup:
   waitForDatabaseSeconds: 180
   backoffLimit: 6
   activeDeadlineSeconds: 600
-  resources: {}
+  # Also used by the helm test pod.
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 384Mi}
 
 # Gateway API routing. The Gateway itself belongs to the cluster (e.g. Envoy Gateway); set
 # gateway.create to have the chart create one for a class that already exists.
@@ -95,4 +114,27 @@ postgres:
   database: invoice_agent
   user: owner
   storage: 1Gi
-  resources: {}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
+
+# Voluntary disruptions (node drain, cluster upgrade) keep at least one api and one worker up.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# NetworkPolicies (K3): everything the chart runs is denied by default, in and out, then:
+#   - DNS to kube-dns, for every pod;
+#   - into api and frontend: from the Gateway's namespace (ingressNamespace) and the helm test;
+#   - into postgres (in-cluster): from api, worker and the setup Job only;
+#   - api and worker out to HTTPS outside the cluster (Langfuse; the LLM providers for the worker);
+#   - with an external database, api, worker and the setup Job out to its port.
+# Kubernetes NetworkPolicy matches IPs, not host names: "only the LLM providers" is enforced as
+# "TCP 443 to public addresses". Naming hosts needs a CNI with FQDN policies (e.g. Cilium).
+networkPolicy:
+  enabled: true
+  # Namespace of the Gateway's data plane (Envoy Gateway runs its proxies here).
+  ingressNamespace: envoy-gateway-system
+  # Address ranges treated as "inside" (pods, services, nodes): never reachable as "public".
+  privateRanges: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"]
+  externalDatabasePort: 5432

@@ -43,6 +43,11 @@ kubectl apply --server-side -f "$GATEWAY_API_CRDS" >/dev/null
 
 step "namespace, Secrets and master data"
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Pod Security Admission (K3): the API server rejects any pod that is not `restricted`.
+kubectl label --overwrite namespace "$NAMESPACE" \
+    pod-security.kubernetes.io/enforce=restricted \
+    pod-security.kubernetes.io/warn=restricted \
+    pod-security.kubernetes.io/audit=restricted >/dev/null
 
 # Created once: the in-cluster database keeps the passwords it was initialised with.
 if ! kubectl -n "$NAMESPACE" get secret invoice-agent-database >/dev/null 2>&1; then

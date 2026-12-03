@@ -2,7 +2,8 @@ name: k8s
 
 # The Helm chart on a throwaway kind cluster (K2): build both images, install with
 # values-kind.yaml, wait for the setup Job and every Deployment, run `helm test`.
-# K5 extends this job with Envoy Gateway, an upload smoke test and the NetworkPolicy check.
+# K3 adds kube-linter, a trivy config scan, Pod Security `restricted` and the NetworkPolicy
+# check. K5 extends this job with Envoy Gateway and an upload smoke test.
 on:
   pull_request:
     paths:
@@ -30,6 +31,8 @@ env:
   KIND_VERSION: v0.33.0
   HELM_VERSION: v3.22.1
   KUBECONFORM_VERSION: v0.8.0
+  KUBE_LINTER_VERSION: v0.8.3
+  TRIVY_VERSION: 0.76.2
 
 jobs:
   chart:
@@ -47,16 +50,24 @@ jobs:
             | tar -xz -C "$bin" --strip-components=1 linux-amd64/helm
           curl -fsSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" \
             | tar -xz -C "$bin" kubeconform
+          curl -fsSL "https://github.com/stackrox/kube-linter/releases/download/$KUBE_LINTER_VERSION/kube-linter-linux.tar.gz" \
+            | tar -xz -C "$bin" kube-linter
+          curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            | tar -xz -C "$bin" trivy
       - name: PyYAML for the render tests
         run: python3 -m pip install --user pyyaml==6.0.4
       - name: Render tests, helm lint and kubeconform
         run: make chart-lint
+      - name: kube-linter and trivy config scan (fail on high severity)
+        run: make chart-scan
       - name: Install on kind
         run: bash deploy/kind/up.sh
       - name: Workers are running
         run: |
           kubectl -n invoice-agent rollout status deployment/invoice-agent-worker --timeout=120s
           test "$(kubectl -n invoice-agent get deployment invoice-agent-worker -o jsonpath='{.status.readyReplicas}')" -ge 2
+      - name: NetworkPolicies - the api reaches Postgres, an outsider pod does not
+        run: bash deploy/kind/netpol-check.sh
       - name: The setup Job succeeded on its first pod
         run: |
           status=$(kubectl -n invoice-agent get job invoice-agent-setup -o jsonpath='{.status.succeeded}/{.status.failed}')

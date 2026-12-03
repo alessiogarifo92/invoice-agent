@@ -1,4 +1,4 @@
-.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 up migrate seed load-master chart-lint kind-up
+.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 up migrate seed load-master chart-lint chart-scan kind-up
 
 SEED ?= 20261110
 
@@ -67,6 +67,17 @@ chart-lint:
 	helm lint --strict $(CHART) -f $(CHART)/values-kind.yaml
 	helm template invoice-agent $(CHART) | kubeconform -strict -summary $(KUBECONFORM_SCHEMAS)
 	helm template invoice-agent $(CHART) -f $(CHART)/values-kind.yaml | kubeconform -strict -summary $(KUBECONFORM_SCHEMAS)
+
+# Security scans of the rendered manifests (K3), both values files: kube-linter (default checks;
+# justified exceptions are ignore-check annotations in the templates) and trivy's misconfiguration
+# scan, failing on HIGH or CRITICAL. Needs helm, kube-linter and trivy.
+CHART_RENDER := evals/out/chart
+chart-scan:
+	mkdir -p $(CHART_RENDER)
+	helm template invoice-agent $(CHART) > $(CHART_RENDER)/default.yaml
+	helm template invoice-agent $(CHART) -f $(CHART)/values-kind.yaml > $(CHART_RENDER)/kind.yaml
+	kube-linter lint $(CHART_RENDER)/default.yaml $(CHART_RENDER)/kind.yaml
+	trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 $(CHART_RENDER)
 
 # The whole stack on a local kind cluster; see deploy/kind/up.sh.
 kind-up:

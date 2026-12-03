@@ -26,10 +26,7 @@ spec:
         app.kubernetes.io/component: setup
     spec:
       restartPolicy: Never
-      {{- with .Values.api.podSecurityContext }}
-      securityContext:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "invoice-agent.podSecurity" . | nindent 6 }}
       {{- $env := include "invoice-agent.setupEnv" . }}
       initContainers:
         # Waits for the database (the in-cluster one is still starting on a first install), so the

@@ -1,0 +1,17 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $component := list "api" "worker" }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "invoice-agent.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "invoice-agent.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "invoice-agent.selector" (dict "root" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}

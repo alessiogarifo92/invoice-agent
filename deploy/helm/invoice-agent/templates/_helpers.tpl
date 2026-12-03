@@ -76,12 +76,28 @@ env:
         name: {{ .Values.secrets.database }}
         key: APP_ROLE_PASSWORD
         optional: true
-{{- with .Values.setup.resources }}
 resources:
-  {{- toYaml . | nindent 2 }}
-{{- end }}
-{{- with .Values.api.securityContext }}
+  {{- toYaml .Values.setup.resources | nindent 2 }}
 securityContext:
-  {{- toYaml . | nindent 2 }}
-{{- end }}
+  {{- toYaml .Values.containerSecurityContext | nindent 2 }}
+{{- end -}}
+
+{{/* Pod-level hardening (K3): no service-account token, non-root, seccomp RuntimeDefault. */}}
+{{- define "invoice-agent.podSecurity" -}}
+automountServiceAccountToken: false
+securityContext:
+  {{- toYaml .Values.podSecurityContext | nindent 2 }}
+{{- end -}}
+
+{{/* Prefer spreading replicas over nodes, so one node going away leaves the others running. */}}
+{{- define "invoice-agent.spread" -}}
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              {{- include "invoice-agent.selector" . | nindent 14 }}
 {{- end -}}

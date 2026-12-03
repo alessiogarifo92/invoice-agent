@@ -17,10 +17,8 @@ spec:
         {{- include "invoice-agent.labels" . | nindent 8 }}
         app.kubernetes.io/component: api
     spec:
-      {{- with .Values.api.podSecurityContext }}
-      securityContext:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "invoice-agent.podSecurity" . | nindent 6 }}
+      {{- include "invoice-agent.spread" (dict "root" . "component" "api") | nindent 6 }}
       containers:
         - name: api
           image: {{ include "invoice-agent.apiImage" . }}
@@ -49,14 +47,10 @@ spec:
               port: http
             periodSeconds: 10
             timeoutSeconds: 5
-          {{- with .Values.api.securityContext }}
           securityContext:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.api.resources }}
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           resources:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- toYaml .Values.api.resources | nindent 12 }}
           volumeMounts:
             {{- include "invoice-agent.tmpMount" . | nindent 12 }}
       volumes:
