@@ -39,7 +39,7 @@ def run_startup_ping(settings: Settings, provider: TracerProvider) -> llm_ping.P
     return result
 
 
-def start_worker(settings: Settings) -> Worker | None:
+def start_worker(settings: Settings, provider: TracerProvider | None = None) -> Worker | None:
     """The pipeline worker thread, when WORKER_ENABLED is set and an LLM provider is configured.
 
     Starting it connects to nothing: its first loop, in its own thread, runs the lazy sweep.
@@ -47,7 +47,8 @@ def start_worker(settings: Settings) -> Worker | None:
     if not settings.worker_enabled:
         return None
     try:
-        worker = build_worker(settings)
+        tracer = provider.get_tracer("invoice-agent.llm") if provider is not None else None
+        worker = build_worker(settings, tracer=tracer)
     except GatewayConfigError as exc:
         print(f"worker not started: {exc}", flush=True)
         return None
@@ -70,7 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             thread.start()
             app.state.startup_ping_thread = thread
-        worker = start_worker(settings)
+        # The worker's LLM spans go to the same Langfuse provider as the startup ping.
+        worker = start_worker(settings, provider)
         app.state.worker = worker
         yield
         if worker is not None:

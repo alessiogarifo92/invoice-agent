@@ -24,6 +24,7 @@ from datetime import datetime
 from types import TracebackType
 from uuid import UUID
 
+from opentelemetry.trace import Tracer
 from sqlalchemy import Connection, Engine, create_engine, text
 
 from app.agent import Agent, triage
@@ -287,15 +288,18 @@ class Worker:
         return self._thread is not None and self._thread.is_alive()
 
 
-def build_worker(settings: Settings) -> Worker:
+def build_worker(settings: Settings, tracer: Tracer | None = None) -> Worker:
     """A worker on its own engine for settings.database_url (the restricted app role), with
     the triage agent on the same gateway and the agent limits from the settings.
+
+    `tracer` carries the LLM spans to Langfuse; without it they go to the global tracer,
+    which exports nothing unless a provider was registered globally.
 
     Raises GatewayConfigError when no LLM provider can be built (e.g. the key is missing).
     """
     engine = create_engine(normalize_url(settings.database_url), pool_pre_ping=True)
     try:
-        gateway = build_gateway(settings, ledger=SqlLedger(engine))
+        gateway = build_gateway(settings, ledger=SqlLedger(engine), tracer=tracer)
     except Exception:
         engine.dispose()
         raise
