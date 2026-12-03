@@ -60,6 +60,14 @@ Cost profile: fixed $0, LLM $0. The new risk is quota, not money: at 10x volume 
 
 Environment variables: `GEMINI_API_KEY`, `GROQ_API_KEY` (optional fallback), `ANTHROPIC_API_KEY` (optional, off by default). All three are CI/hosting secrets only.
 
+### Amendment at deploy (T11, 2026-12-03): live agent model
+
+On the live service the agent's default model, `gemini-3.6-flash`, returned 503 `UNAVAILABLE` (model overloaded on the free tier) on most calls: 5/5 in a direct probe, 6 of 8 invoices in the smoke test. `gemini-3.5-flash` gave 503 then 429. `gemini-3.5-flash-lite` answered every call. Each failure fell back safely to Clarify for a person, but the agent added nothing.
+
+- Render sets `LLM_MODEL_AGENT_GEMINI=gemini-3.5-flash-lite`; the code default stays `gemini-3.6-flash`.
+- Measured before switching (eval-layer3, manual run with `agent_model=gemini-3.5-flash-lite`): 15/15 correct final actions, 0 never-approve cases approved, 0 under-escalated; 9 of 11 agent runs completed, 2 ended without a proposal and fell back to the rules; one agent "approve" was held at Clarify by the policy gate.
+- Follow-up ticket: an automatic agent-model fallback on overload, so the stronger model is used whenever it is available.
+
 ## Phase 3 — Architecture
 
 Confirmed by the user on 2026-11-10, after one `architect` proposal and one `critic` review (cross-verification Mode A). The user accepted every recommendation below.

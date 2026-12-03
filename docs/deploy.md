@@ -42,6 +42,7 @@ Python (any OS): see the command in `.env.example` next to `DEMO_TOKEN_HASHES`.
 | `CORS_ORIGINS` | `https://invoice-agent-54f.pages.dev` (exact, no trailing `/`, no `*`) |
 | `WORKER_ENABLED` | `true` |
 | `DEMO_TOKEN_HASHES` | the HASH from step 2 (comma-separated for several tokens) |
+| `LLM_MODEL_AGENT_GEMINI` | `gemini-3.5-flash-lite` (the default `gemini-3.6-flash` is overloaded on the free tier; see the T11 amendment in `docs/decisions.md`) |
 | `LLM_PING_ON_STARTUP` | `true` only until the first Langfuse trace appears, then delete it |
 
 A key copied from a Windows-Notepad file may start with an invisible BOM; the app strips it,
@@ -60,6 +61,8 @@ but saving the source file as plain "UTF-8" avoids the problem everywhere.
 1. `https://invoice-agent-api-j413.onrender.com/healthz` → `{"status":"ok",…}` (the first call can
    take ~1 min while Render wakes up).
 2. Langfuse → project `invoice-agent` → a trace `llm.ping`. Then delete `LLM_PING_ON_STARTUP`.
+   After an upload, `llm.extract` and `llm.agent` traces appear too. Failed LLM calls show in
+   the Render log as `llm call failed: … gemini http <status>: <code> (<STATUS>)`.
 3. `https://invoice-agent-54f.pages.dev`: the inbox loads (empty at first).
 4. Submit an invoice with the demo token, e.g. `data/seed/invoices/INV-SEED-037.pdf` (IBAN
    swap). Within ~1 min it reaches "Waiting for a person" with action Clarify (flag
