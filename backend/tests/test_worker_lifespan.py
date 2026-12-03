@@ -1,10 +1,15 @@
 """The worker thread in the web process: off by default, started and stopped by the lifespan."""
 
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import Tracer
 from sqlalchemy import Engine, create_engine
 
 from app.agent.triage import TriageAgent
+from app.config import Settings
 from app.jobs.worker import Worker, build_worker
 from app.llm.gateway import GatewayConfigError
 from app.llm.types import Limits
@@ -103,3 +108,48 @@ def test_the_worker_rejects_unsafe_timings(options: dict[str, float], message: s
     engine = create_engine("postgresql+psycopg://nobody@localhost:1/none")
     with pytest.raises(ValueError, match=message):
         Worker(engine, sql_gateway(engine, FakeProvider("gemini")), **options)  # type: ignore[arg-type]
+
+
+def test_build_worker_passes_the_tracer_to_the_gateway() -> None:
+    tracer = TracerProvider().get_tracer("test")
+    worker = build_worker(make_settings(gemini_api_key=FAKE_KEY), tracer=tracer)
+    try:
+        assert worker.gateway._tracer is tracer
+    finally:
+        worker.engine.dispose()
+
+
+def test_the_lifespan_worker_traces_to_the_langfuse_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression (T11 deploy): the worker's LLM calls went to the global no-op tracer, so
+    # only the startup ping ever reached Langfuse.
+    captured: dict[str, Any] = {}
+
+    def spy(settings: Settings, tracer: Tracer | None = None) -> Worker:
+        captured["tracer"] = tracer
+        worker = build_worker(settings, tracer=tracer)
+        captured["worker"] = worker
+        return worker
+
+    monkeypatch.setattr("app.main.build_worker", spy)
+    monkeypatch.setattr(Worker, "start", lambda self: None)
+    monkeypatch.setattr(Worker, "stop", lambda self: None)
+    settings = make_settings(
+        worker_enabled=True,
+        gemini_api_key=FAKE_KEY,
+        langfuse_public_key="pk-lf-test",
+        langfuse_secret_key="sk-lf-test",
+        llm_ping_on_startup=False,
+    )
+    app = create_app(settings)
+    with TestClient(app):
+        provider = app.state.tracer_provider
+        assert provider is not None
+        tracer = captured["tracer"]
+        assert tracer is not None
+        worker = captured["worker"]
+        assert isinstance(worker, Worker)
+        assert worker.gateway._tracer is tracer
+        with tracer.start_as_current_span("probe") as span:
+            assert span.get_span_context().is_valid

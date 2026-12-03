@@ -8,6 +8,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
+    inputs:
+      agent_model:
+        description: "Gemini model for the triage agent (empty: the app default)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -48,6 +53,8 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_CI }}
       LLM_PROVIDER: gemini
       LLM_FALLBACK_PROVIDER: none
+      # Manual runs can compare agent models; empty falls through to the settings default.
+      AGENT_MODEL_INPUT: ${{ github.event.inputs.agent_model }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -57,9 +64,10 @@ jobs:
         working-directory: backend
       - name: Layer-3 eval
         working-directory: backend
-        run: >-
-          uv run python -m app.evals.layer3 --seed-dir ../data/seed
-          --report ../evals/out/layer3-report.json
+        run: |
+          if [ -n "$AGENT_MODEL_INPUT" ]; then export LLM_MODEL_AGENT_GEMINI="$AGENT_MODEL_INPUT"; fi
+          uv run python -m app.evals.layer3 --seed-dir ../data/seed \
+            --report ../evals/out/layer3-report.json
       - name: Upload the report
         if: always()
         uses: actions/upload-artifact@v4

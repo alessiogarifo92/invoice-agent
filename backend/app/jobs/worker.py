@@ -30,6 +30,7 @@ from datetime import datetime
 from types import FrameType, TracebackType
 from uuid import UUID
 
+from opentelemetry.trace import Tracer
 from sqlalchemy import Connection, Engine, create_engine, text
 
 from app.agent import Agent, triage
@@ -43,6 +44,7 @@ from app.llm.errors import QuotaUnavailable
 from app.llm.gateway import GatewayConfigError, LLMGateway, build_gateway, mark_awaiting_quota
 from app.llm.ledger import SqlLedger
 from app.llm.types import Limits
+from app.observability import build_tracer_provider
 
 ACTOR = queue.ACTOR
 
@@ -293,15 +295,18 @@ class Worker:
         return self._thread is not None and self._thread.is_alive()
 
 
-def build_worker(settings: Settings) -> Worker:
+def build_worker(settings: Settings, tracer: Tracer | None = None) -> Worker:
     """A worker on its own engine for settings.database_url (the restricted app role), with
     the triage agent on the same gateway and the agent limits from the settings.
+
+    `tracer` carries the LLM spans to Langfuse; without it they go to the global tracer,
+    which exports nothing unless a provider was registered globally.
 
     Raises GatewayConfigError when no LLM provider can be built (e.g. the key is missing).
     """
     engine = create_engine(normalize_url(settings.database_url), pool_pre_ping=True)
     try:
-        gateway = build_gateway(settings, ledger=SqlLedger(engine))
+        gateway = build_gateway(settings, ledger=SqlLedger(engine), tracer=tracer)
     except Exception:
         engine.dispose()
         raise
@@ -333,10 +338,15 @@ def main(settings: Settings | None = None, *, check_interval_s: float = 1.0) -> 
     the process instead of keeping an idle one alive.
     """
     settings = settings or get_settings()
+    # LLM spans go to Langfuse through the worker's own provider, as in the API lifespan.
+    provider = build_tracer_provider(settings)
+    tracer = provider.get_tracer("invoice-agent.llm") if provider is not None else None
     try:
-        worker = build_worker(settings)
+        worker = build_worker(settings, tracer=tracer)
     except GatewayConfigError as exc:
         print(f"worker not started: {exc}", file=sys.stderr, flush=True)
+        if provider is not None:
+            provider.shutdown()
         return 2
 
     stopping = threading.Event()
@@ -358,6 +368,8 @@ def main(settings: Settings | None = None, *, check_interval_s: float = 1.0) -> 
         for signum, handler in previous.items():
             signal.signal(signum, handler)
         worker.engine.dispose()
+        if provider is not None:
+            provider.shutdown()  # flushes the spans still in the batch
 
 
 if __name__ == "__main__":

@@ -7,6 +7,10 @@ Run it after `alembic upgrade head`: it grants on the tables the migrations crea
 
 Usage (owner connection, password from the environment, nothing printed):
     OWNER_DATABASE_URL=... APP_ROLE_PASSWORD=... uv run python scripts/create_app_role.py
+
+APP_ROLE_PASSWORD is optional: without it the role's current password is kept, so the
+password can be managed elsewhere (e.g. reset through the Neon API) and only the grants
+are refreshed here. A role created without a password cannot log in until one is set.
 """
 
 import os
@@ -56,16 +60,20 @@ def libpq_url(url: str) -> str:
     return url.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
-def build_statements(password: str, role: str = ROLE) -> list[sql.Composed]:
+def build_statements(password: str | None, role: str = ROLE) -> list[sql.Composed]:
     ident = sql.Identifier(role)
+    if password:
+        alter = sql.SQL("ALTER ROLE {role} WITH LOGIN NOINHERIT PASSWORD {pw}").format(
+            role=ident, pw=sql.Literal(password)
+        )
+    else:
+        alter = sql.SQL("ALTER ROLE {role} WITH LOGIN NOINHERIT").format(role=ident)
     statements = [
         sql.SQL(
             "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = {name}) "
             "THEN CREATE ROLE {role} LOGIN NOINHERIT; END IF; END $$"
         ).format(name=sql.Literal(role), role=ident),
-        sql.SQL("ALTER ROLE {role} WITH LOGIN NOINHERIT PASSWORD {pw}").format(
-            role=ident, pw=sql.Literal(password)
-        ),
+        alter,
         sql.SQL("GRANT USAGE ON SCHEMA public TO {role}").format(role=ident),
         # Start from nothing, so a privilege removed here is also removed in the database.
         sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role}").format(role=ident),
@@ -90,16 +98,26 @@ def build_statements(password: str, role: str = ROLE) -> list[sql.Composed]:
     return statements
 
 
+# A secret pasted from a Windows-Notepad file can start with a BOM, which libpq rejects.
+_STRIP_CHARS = "\ufeff \t\r\n"
+
+
+def env(name: str) -> str | None:
+    """The variable without a leading BOM or surrounding whitespace; None when empty."""
+    return (os.environ.get(name) or "").strip(_STRIP_CHARS) or None
+
+
 def main() -> int:
-    url = os.environ.get("OWNER_DATABASE_URL")
-    password = os.environ.get("APP_ROLE_PASSWORD")
-    if not url or not password:
-        print("OWNER_DATABASE_URL and APP_ROLE_PASSWORD are required", file=sys.stderr)
+    url = env("OWNER_DATABASE_URL")
+    password = env("APP_ROLE_PASSWORD")
+    if not url:
+        print("OWNER_DATABASE_URL is required", file=sys.stderr)
         return 2
     with psycopg.connect(libpq_url(url), autocommit=True) as conn:
         for statement in build_statements(password):
             conn.execute(statement)
-    print(f"role '{ROLE}' ready")
+    kept = "" if password else " (password unchanged)"
+    print(f"role '{ROLE}' ready{kept}")
     return 0
 
 

@@ -185,3 +185,12 @@ def test_main_loads_the_file(test_db: ScratchDatabase, monkeypatch: pytest.Monke
     monkeypatch.setenv("OWNER_DATABASE_URL", test_db.sqlalchemy_url)
     assert loader.main([str(FIXTURE)]) == 0
     assert _counts(test_db.url)["vendors"] == 2
+
+
+def test_main_accepts_a_url_with_a_bom(
+    test_db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A secret pasted from a Windows-Notepad file starts with U+FEFF, which libpq rejects.
+    monkeypatch.setenv("OWNER_DATABASE_URL", "\ufeff" + test_db.sqlalchemy_url + "\r\n")
+    assert loader.main([str(FIXTURE)]) == 0
+    assert _counts(test_db.url)["vendors"] == 2

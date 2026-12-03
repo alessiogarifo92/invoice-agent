@@ -67,7 +67,7 @@ test("renders agent prose containing HTML as literal text", async ({ page }) => 
   expect(problems).toEqual([]);
 });
 
-test("opens the PDF drawer, traps focus and returns it on Escape", async ({ page }, testInfo) => {
+test("opens the PDF panel, moves focus in and returns it on Escape", async ({ page }, testInfo) => {
   await mockApi(page);
   await page.goto(IBAN_CASE);
   const trigger = page.getByTestId("open-pdf");
@@ -80,8 +80,70 @@ test("opens the PDF drawer, traps focus and returns it on Escape", async ({ page
     `${API}/invoices/${uuid(37)}/pdf`,
   );
   await expect(drawer).toContainText("Bank account changed");
-  // A modal over the viewport: a full-page capture would cut the backdrop off.
+  // A panel fixed to the viewport: a full-page capture would cut it off.
   await shot(page, testInfo, "review-pdf-drawer", false);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test("desktop: the PDF panel resizes by dragging and keeps the case readable", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "the docked panel is a desktop layout");
+  await mockApi(page);
+  await page.goto(IBAN_CASE);
+  await page.getByTestId("open-pdf").click();
+  const drawer = page.getByTestId("pdf-drawer");
+  await expect(drawer).toHaveAttribute("data-mode", "docked");
+  const handle = page.getByTestId("pdf-resize");
+  await expect(handle).toHaveAttribute("aria-valuenow", "50");
+  // The case beside the panel is not covered: its headline stays fully left of the panel.
+  const panelLeft = async () => (await drawer.boundingBox())!.x;
+  const headline = page.locator("h1").first();
+  const headRight = async () => {
+    const box = (await headline.boundingBox())!;
+    return box.x + box.width;
+  };
+  // Wait for the slide-in to finish before measuring the handle.
+  await expect.poll(async () => Math.round(await panelLeft())).toBe(640);
+  expect(await headRight()).toBeLessThanOrEqual(await panelLeft());
+  // Drag the handle 256 px to the left: the panel widens to 70% of the 1280 px window.
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 256, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute("aria-valuenow", "70");
+  expect(Math.abs((await panelLeft()) - 384)).toBeLessThanOrEqual(2);
+  expect(await headRight()).toBeLessThanOrEqual(await panelLeft());
+  // The case beside it still scrolls while the panel is open.
+  const before = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(100, 400);
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before);
+  await shot(page, testInfo, "review-pdf-panel-wide", false);
+  // Keyboard on the handle, and the width survives a reload.
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(handle).toHaveAttribute("aria-valuenow", "65");
+  await page.reload();
+  await page.getByTestId("open-pdf").click();
+  await expect(page.getByTestId("pdf-resize")).toHaveAttribute("aria-valuenow", "65");
+});
+
+test("narrow window or high zoom: the PDF opens full screen", async ({ page }, testInfo) => {
+  await mockApi(page);
+  // 1280 px at 200% zoom is a 640 CSS px viewport; the phone project is narrower still.
+  if (testInfo.project.name === "desktop") await page.setViewportSize({ width: 640, height: 800 });
+  await page.goto(IBAN_CASE);
+  const trigger = page.getByTestId("open-pdf");
+  await trigger.click();
+  const drawer = page.getByTestId("pdf-drawer");
+  await expect(drawer).toHaveAttribute("data-mode", "fullscreen");
+  await expect(page.getByTestId("pdf-resize")).toHaveCount(0);
+  const viewport = page.viewportSize()!;
+  const box = (await drawer.boundingBox())!;
+  expect(Math.round(box.width)).toBe(viewport.width);
+  await expect(drawer.getByRole("link", { name: "Open the PDF in a new tab" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
   await expect(trigger).toBeFocused();

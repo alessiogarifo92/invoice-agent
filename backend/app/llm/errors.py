@@ -144,10 +144,20 @@ def _error_obj(body: Any) -> dict[str, Any]:
     return error if isinstance(error, dict) else {}
 
 
-def _by_status(provider: str, status: int) -> LLMError:
+# The provider's error status ("INTERNAL", "UNAVAILABLE"): an upper-case enum name, never
+# free text, so it is safe in a log line. Anything else is dropped.
+_STATUS_NAME = re.compile(r"[A-Z_]{1,40}")
+
+
+def _status_name(error: Mapping[str, Any]) -> str:
+    name = error.get("status")
+    return name if isinstance(name, str) and _STATUS_NAME.fullmatch(name) else ""
+
+
+def _by_status(provider: str, status: int, cause: str = "") -> LLMError:
     # Phase 3, "Spend control": 5xx and 529 are retried; every other 4xx is not.
     if status >= 500:
-        return TransientError(provider, status=status)
+        return TransientError(provider, status=status, cause=cause)
     if status in (401, 403):
         return AuthError(provider, status=status)
     return InvalidRequest(provider, status=status)
@@ -194,7 +204,7 @@ def classify_gemini(status: int, headers: Mapping[str, str], body: Any) -> LLMEr
     if status == 400 and any(d.get("reason") == "API_KEY_INVALID" for d in details):
         # Gemini answers a bad key with 400 INVALID_ARGUMENT, not 401.
         return AuthError("gemini", status=status)
-    return _by_status("gemini", status)
+    return _by_status("gemini", status, _status_name(error))
 
 
 _GROQ_DAILY = re.compile(r"per day|\((?:RPD|TPD)\)", re.IGNORECASE)

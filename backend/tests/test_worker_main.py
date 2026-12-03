@@ -15,6 +15,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.trace import Tracer
 from sqlalchemy import Engine, create_engine
 
 from app.agent import AgentDecision, AgentRequest
@@ -41,10 +43,10 @@ def _capture_built_worker(
 ) -> list[Worker]:
     """Make main() build its worker through `build` (default: the real one) and keep it."""
     built: list[Worker] = []
-    real = build or worker_module.build_worker
+    real = worker_module.build_worker
 
-    def capture(settings: Settings) -> Worker:
-        worker = real(settings)
+    def capture(settings: Settings, tracer: Tracer | None = None) -> Worker:
+        worker = build(settings) if build is not None else real(settings, tracer=tracer)
         built.append(worker)
         return worker
 
@@ -72,6 +74,83 @@ def test_without_an_llm_key_the_worker_refuses_to_start(
     err = capsys.readouterr().err
     assert "worker not started" in err
     assert "LLM_PROVIDER=gemini needs its API key" in err
+
+
+class _FakeProvider:
+    def __init__(self) -> None:
+        self.tracer = trace.NoOpTracer()
+        self.shutdowns = 0
+
+    def get_tracer(self, name: str) -> Tracer:
+        assert name == "invoice-agent.llm"
+        return self.tracer
+
+    def shutdown(self) -> None:
+        self.shutdowns += 1
+
+
+def test_with_langfuse_the_worker_gets_the_provider_tracer_and_flushes_it_on_exit(
+    test_db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _FakeProvider()
+    monkeypatch.setattr(worker_module, "build_tracer_provider", lambda settings: provider)
+    tracers: list[Tracer | None] = []
+    real = worker_module.build_worker
+
+    def capture(settings: Settings, tracer: Tracer | None = None) -> Worker:
+        tracers.append(tracer)
+        worker = real(settings, tracer=tracer)
+        built.append(worker)
+        return worker
+
+    built: list[Worker] = []
+    monkeypatch.setattr(worker_module, "build_worker", capture)
+    settings = make_settings(database_url=test_db.app_sqlalchemy_url, worker_poll_interval_s=0.05)
+    sender = _signal_once_started(built, signal.SIGTERM)
+
+    assert worker_module.main(settings) == 0
+
+    sender.join(5)
+    assert tracers == [provider.tracer]
+    assert provider.shutdowns == 1
+
+
+def test_without_an_llm_key_the_tracer_provider_is_still_shut_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _FakeProvider()
+    monkeypatch.setattr(worker_module, "build_tracer_provider", lambda settings: provider)
+
+    assert worker_module.main(make_settings(gemini_api_key=None)) == 2
+    assert provider.shutdowns == 1
+
+
+def test_without_langfuse_keys_the_worker_uses_the_global_tracer(
+    test_db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracers: list[Tracer | None] = []
+    real = worker_module.build_worker
+    built: list[Worker] = []
+
+    def capture(settings: Settings, tracer: Tracer | None = None) -> Worker:
+        tracers.append(tracer)
+        worker = real(settings, tracer=tracer)
+        built.append(worker)
+        return worker
+
+    monkeypatch.setattr(worker_module, "build_worker", capture)
+    settings = make_settings(
+        database_url=test_db.app_sqlalchemy_url,
+        worker_poll_interval_s=0.05,
+        langfuse_public_key=None,
+        langfuse_secret_key=None,
+    )
+    sender = _signal_once_started(built, signal.SIGTERM)
+
+    assert worker_module.main(settings) == 0
+
+    sender.join(5)
+    assert tracers == [None]
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])

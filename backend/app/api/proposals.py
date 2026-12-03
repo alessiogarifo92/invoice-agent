@@ -89,14 +89,17 @@ class DecisionResponse(BaseModel):
 
 
 def parse_if_match(header: str | None) -> frozenset[str] | None:
-    """The strong entity tags listed in If-Match, or None when it names none (missing,
-    blank, or `*`). Weak tags are dropped: If-Match uses the strong comparison."""
+    """The entity tags listed in If-Match, or None when it names none (missing, blank,
+    or `*`). A `W/` prefix is dropped: the hosting edge (Render, Cloudflare) weakens the
+    ETag whenever it compresses the response, so browsers only ever see `W/"…"`. Our
+    tag names the exact proposal and invoice version, so the weak form proves the same
+    thing; the body never needs to be byte-identical."""
     if header is None:
         return None
     tags = [tag.strip() for tag in header.split(",") if tag.strip()]
     if not tags or "*" in tags:
         return None
-    return frozenset(tag for tag in tags if not tag.startswith("W/"))
+    return frozenset(tag.removeprefix("W/").strip() for tag in tags)
 
 
 def _proposal_out(view: store.ProposalView) -> ProposalOut:
