@@ -13,7 +13,17 @@ test("lists every case with its action, status and the synthetic-data notice", a
   await expect(first).toContainText("Block");
   await expect(first).toContainText("Martin Office Supplies Synthetica GmbH");
   await expect(first).toContainText("1,852.02 EUR");
-  await expect(first).toContainText("Proposed: Block. Waiting for a person to decide.");
+  // The card says why it was flagged: Block and Clarify differ by their reason (#58).
+  await expect(first.getByTestId("case-summary")).toHaveText("Bank account changed. Waiting for a person to decide.");
+  await expect(cards.filter({ hasText: "FAC-2026-293" }).getByTestId("case-summary")).toHaveText(
+    "Hidden or instruction-like text. Waiting for a person to decide.",
+  );
+  await expect(cards.filter({ hasText: "RE 356" })).toContainText("Already invoiced: same invoice number.");
+  // No fields read: a plain title, the file on the secondary line, and no bare dash.
+  const unread = cards.filter({ hasText: "INV-SEED-022.pdf" });
+  await expect(unread).toContainText("Details not extracted yet");
+  await expect(unread).not.toContainText("—");
+  await expect(cards.filter({ hasText: "march-supplies.pdf" })).toContainText("Reading…");
   // A decided case sits on the tint background.
   await expect(cards.filter({ hasText: "RE 356" })).toHaveClass(/closed/);
   await expect(cards.filter({ hasText: "march-supplies.pdf" })).toContainText("In progress");

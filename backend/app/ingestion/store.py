@@ -129,6 +129,14 @@ class InvoiceListItem:
     invoice_number: str | None
     total: str | None
     currency: str | None
+    # The code of the newest proposal's most severe flag (the review screen's first flag).
+    top_flag: str | None
+
+
+# Severity rank for the card's flag; ties keep the review screen's order (created_at, id).
+_SEVERITY_RANK = (
+    "CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 WHEN 'info' THEN 2 ELSE 3 END"
+)
 
 
 def list_invoices(conn: Connection, limit: int, offset: int) -> tuple[list[InvoiceListItem], int]:
@@ -138,12 +146,15 @@ def list_invoices(conn: Connection, limit: int, offset: int) -> tuple[list[Invoi
         page = conn.execute(
             text(
                 "SELECT i.id, i.status, i.filename, i.created_at, p.id AS proposal_id, "
-                "p.final_action, e.fields ->> 'vendor_name' AS vendor_name, "
+                "p.final_action, f.code AS top_flag, e.fields ->> 'vendor_name' AS vendor_name, "
                 "e.fields ->> 'invoice_number' AS invoice_number, "
                 "e.fields ->> 'total' AS total, e.fields ->> 'currency' AS currency "
                 "FROM invoices i "
-                "LEFT JOIN LATERAL (SELECT id, final_action FROM proposals "
+                "LEFT JOIN LATERAL (SELECT id, run_id, final_action FROM proposals "
                 "WHERE invoice_id = i.id ORDER BY created_at DESC, id DESC LIMIT 1) p ON true "
+                "LEFT JOIN LATERAL (SELECT code FROM flags "
+                "WHERE invoice_id = i.id AND run_id = p.run_id "
+                f"ORDER BY {_SEVERITY_RANK}, created_at, id LIMIT 1) f ON true "
                 "LEFT JOIN LATERAL (SELECT fields FROM extractions "
                 "WHERE invoice_id = i.id ORDER BY created_at DESC, id DESC LIMIT 1) e ON true "
                 "ORDER BY i.created_at DESC, i.id DESC LIMIT :limit OFFSET :offset"
@@ -162,6 +173,7 @@ def list_invoices(conn: Connection, limit: int, offset: int) -> tuple[list[Invoi
             invoice_number=row.invoice_number,
             total=row.total,
             currency=row.currency,
+            top_flag=row.top_flag,
         )
         for row in page
     ]

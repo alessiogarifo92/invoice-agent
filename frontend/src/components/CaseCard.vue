@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { RouterLink } from "vue-router";
 
 import type { InvoiceCard } from "../api/types";
+import { cardText } from "../lib/cards";
 import { formatDateTime, formatMoney } from "../lib/format";
 import { statusView } from "../lib/status";
 import ActionPill from "./ActionPill.vue";
@@ -10,9 +11,7 @@ import ActionPill from "./ActionPill.vue";
 const props = defineProps<{ card: InvoiceCard }>();
 
 const view = computed(() => statusView(props.card.status, props.card.final_action));
-const title = computed(() => props.card.vendor_name ?? props.card.filename);
-// The filename is the title until a vendor is known; then the printed number sits beside it.
-const reference = computed(() => (props.card.vendor_name ? (props.card.invoice_number ?? props.card.filename) : null));
+const text = computed(() => cardText(props.card));
 </script>
 
 <template>
@@ -28,13 +27,13 @@ const reference = computed(() => (props.card.vendor_name ? (props.card.invoice_n
       </span>
       <span class="case-main">
         <span class="case-head">
-          <span class="case-title">{{ title }}</span>
-          <span v-if="reference" class="case-ref mono">{{ reference }}</span>
+          <span class="case-title" :class="{ pending: !card.vendor_name?.trim() }">{{ text.title }}</span>
+          <span class="case-ref mono">{{ text.reference }}</span>
         </span>
-        <span class="case-summary">{{ view.summary }}</span>
+        <span class="case-summary" data-testid="case-summary">{{ text.summary }}</span>
       </span>
       <span class="case-side">
-        <span class="case-total mono">{{ formatMoney(card.total, card.currency) }}</span>
+        <span v-if="text.total !== null" class="case-total mono">{{ formatMoney(text.total, card.currency) }}</span>
         <span class="case-status">{{ view.label }}</span>
         <span class="case-date small muted">{{ formatDateTime(card.created_at) }}</span>
       </span>
@@ -87,6 +86,10 @@ const reference = computed(() => (props.card.vendor_name ? (props.card.invoice_n
 .case-title {
   font: 600 18px/1.3 var(--font-display);
   overflow-wrap: anywhere;
+}
+.case-title.pending {
+  color: var(--muted);
+  font-weight: 500;
 }
 .case-ref {
   color: var(--muted);

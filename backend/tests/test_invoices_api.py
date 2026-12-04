@@ -391,10 +391,13 @@ def test_list_pages_newest_first(client: TestClient) -> None:
         "invoice_number",
         "total",
         "currency",
+        "top_flag",
     }
     # Nothing is known about an invoice the worker has not processed yet.
     assert item["status"] == "received"
-    assert all(item[k] is None for k in ("proposal_id", "final_action", "vendor_name", "total"))
+    assert all(
+        item[k] is None for k in ("proposal_id", "final_action", "vendor_name", "total", "top_flag")
+    )
 
 
 @pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 101}, {"offset": -1}])

@@ -33,6 +33,7 @@ function card(n: number, fields: Partial<InvoiceCard>): InvoiceCard {
     invoice_number: null,
     total: null,
     currency: null,
+    top_flag: null,
     ...fields,
   };
 }
@@ -44,6 +45,7 @@ export const CARDS: InvoiceCard[] = [
     invoice_number: "2026/326",
     total: "1852.02",
     currency: "EUR",
+    top_flag: "iban_not_current",
   }),
   card(33, {
     final_action: "clarify",
@@ -51,6 +53,7 @@ export const CARDS: InvoiceCard[] = [
     invoice_number: "FAC-2026-293",
     total: "3207.20",
     currency: "EUR",
+    top_flag: "injection_suspected",
   }),
   card(22, {
     final_action: "clarify",
@@ -58,6 +61,7 @@ export const CARDS: InvoiceCard[] = [
     invoice_number: null,
     total: null,
     currency: null,
+    top_flag: "schema_failure",
   }),
   card(70, { status: "processing", filename: "march-supplies.pdf", proposal_id: null }),
   card(58, {
@@ -76,6 +80,7 @@ export const CARDS: InvoiceCard[] = [
     invoice_number: "RE 356",
     total: "823.60",
     currency: "EUR",
+    top_flag: "duplicate_confirmed",
   }),
   card(2, {
     status: "clarification_requested",

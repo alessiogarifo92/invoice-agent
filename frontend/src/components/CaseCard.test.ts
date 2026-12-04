@@ -16,6 +16,7 @@ function card(fields: Partial<InvoiceCard>): InvoiceCard {
     invoice_number: "2026/326",
     total: "1852.02",
     currency: "EUR",
+    top_flag: "iban_not_current",
     ...fields,
   };
 }
@@ -31,20 +32,30 @@ describe("CaseCard", () => {
     expect(wrapper.get(".case-ref").text()).toBe("2026/326");
     expect(wrapper.get(".pill").text()).toBe("Block");
     expect(wrapper.get(".case-total").text()).toBe("1,852.02 EUR");
+    expect(wrapper.get(".case-summary").text()).toBe("Bank account changed. Waiting for a person to decide.");
     expect(wrapper.getComponent(RouterLinkStub).props("to")).toEqual({
       name: "review",
       params: { id: "i1" },
     });
   });
 
-  it("uses the filename as the title, once, before anything was extracted", () => {
+  it("says nothing was extracted, keeps the file as the reference and hides the total", () => {
     const wrapper = render(
-      card({ status: "failed", final_action: null, vendor_name: null, invoice_number: null, total: null }),
+      card({
+        status: "failed",
+        final_action: null,
+        vendor_name: null,
+        invoice_number: null,
+        total: null,
+        top_flag: null,
+      }),
     );
-    expect(wrapper.get(".case-title").text()).toBe("INV-SEED-037.pdf");
-    expect(wrapper.find(".case-ref").exists()).toBe(false);
+    expect(wrapper.get(".case-title").text()).toBe("Details not extracted yet");
+    expect(wrapper.get(".case-title").classes()).toContain("pending");
+    expect(wrapper.get(".case-ref").text()).toBe("INV-SEED-037.pdf");
     expect(wrapper.get(".pill").text()).toBe("Failed");
-    expect(wrapper.get(".case-total").text()).toBe("—");
+    expect(wrapper.find(".case-total").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("—");
   });
 
   it("puts a decided case on the tint background", () => {
