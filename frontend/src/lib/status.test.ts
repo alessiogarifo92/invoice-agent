@@ -62,7 +62,7 @@ describe("statusView", () => {
 
   it("says nothing is paid on approval and that quota pauses resume at 00:00 UTC", () => {
     expect(statusView("approved_for_payment").summary).toMatch(/nothing is paid/i);
-    expect(statusView("awaiting_quota").summary).toMatch(/00:00 UTC/);
+    expect(statusView("awaiting_quota").summary).toMatch(/resumes when the daily budget resets/);
   });
 
   it("only the decided statuses are closed cases", () => {

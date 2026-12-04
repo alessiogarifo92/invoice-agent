@@ -301,17 +301,25 @@ test("shows a case whose processing failed", async ({ page }, testInfo) => {
   await shot(page, testInfo, "review-processing-failed");
 });
 
-test("shows a case paused by the demo budget", async ({ page }, testInfo) => {
-  const paused = CARDS.find((c) => c.status === "awaiting_quota")!;
-  await mockApi(page, {
-    invoice: (route) =>
-      json(route, 200, summaryOf(paused, { status: "queued", stage: "agent", attempts: 1, run_after: "2026-11-18T00:00:00Z" })),
+test.describe("in the visitor's time zone", () => {
+  test.use({ timezoneId: "Europe/Rome" });
+
+  test("shows a case paused by the demo budget, with the reset in local time", async ({ page }, testInfo) => {
+    const paused = CARDS.find((c) => c.status === "awaiting_quota")!;
+    const now = new Date();
+    const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
+    await mockApi(page, {
+      invoice: (route) =>
+        json(route, 200, summaryOf(paused, { status: "queued", stage: "agent", attempts: 1, run_after: reset })),
+    });
+    await page.goto(`/invoices/${paused.id}`);
+    const section = page.getByTestId("case-quota");
+    await expect(section).toContainText("The demo budget for today is used up");
+    // 00:00 UTC is 01:00 (CET) or 02:00 (CEST) in Rome; no UTC in the paused copy.
+    await expect(section.locator(".banner-text")).toContainText(/waits until (tomorrow at )?0[12]:00 your time;/);
+    await expect(section).not.toContainText("UTC");
+    await shot(page, testInfo, "review-budget-used");
   });
-  await page.goto(`/invoices/${paused.id}`);
-  const section = page.getByTestId("case-quota");
-  await expect(section).toContainText("The demo budget for today is used up");
-  await expect(section).toContainText("18 Nov 2026, 00:00 UTC");
-  await shot(page, testInfo, "review-budget-used");
 });
 
 test("polls while processing, announces each stage, and stops once ready", async ({ page }, testInfo) => {

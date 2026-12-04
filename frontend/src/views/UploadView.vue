@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Submitting an invoice needs the demo token (T9). The size and type checks here only save a
 // round trip: the server checks again and stays the authority.
-import { computed, nextTick, ref, useId } from "vue";
+import { computed, nextTick, onMounted, ref, useId } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
 import { api } from "../api";
@@ -9,9 +9,24 @@ import { ApiError, isUnreachable, userMessage } from "../api/client";
 import TokenField from "../components/TokenField.vue";
 import { useDemoToken } from "../composables/useDemoToken";
 import { useServerHealth } from "../composables/useServer";
+import { formatLocalTime, nextUtcMidnight } from "../lib/format";
 import { ACCESS_RULE, STORIES, samplePdfUrl } from "../lib/stories";
 
 const MAX_BYTES = 2_000_000;
+
+// The daily budget resets at 00:00 UTC, shown in the visitor's own time (#60).
+const resumeLabel = formatLocalTime(nextUtcMidnight(new Date()));
+// Paused cases in the inbox mean today's budget is used up: say so before the upload, not
+// after. The list endpoint already answers this; a failure only hides the warning.
+const budgetUsedUp = ref(false);
+onMounted(async () => {
+  try {
+    const page = await api.listInvoices(100, 0);
+    budgetUsedUp.value = page.items.some((c) => c.status === "awaiting_quota");
+  } catch {
+    budgetUsedUp.value = false;
+  }
+});
 
 const SAMPLES = STORIES.map((story) => ({ ...story, href: samplePdfUrl(story.seed) }));
 
@@ -135,9 +150,15 @@ async function submit(): Promise<void> {
         </p>
         <p v-if="fileError" :id="`${inputId}-error`" class="field-error" role="alert">{{ fileError }}</p>
       </div>
-      <p class="small muted">
-        If today's demo budget is used up, the invoice waits until 00:00 UTC before it is read;
-        existing cases stay reviewable.
+      <div v-if="budgetUsedUp" class="banner" role="status" data-testid="upload-quota">
+        <p class="banner-text">
+          <strong>The demo budget for today is used up.</strong> You can still upload: the invoice
+          is stored and read after the reset, {{ resumeLabel }}.
+        </p>
+      </div>
+      <p v-else class="small muted">
+        If today's demo budget is used up, the invoice waits until the daily reset
+        ({{ resumeLabel }}) before it is read; existing cases stay reviewable.
       </p>
       <div>
         <button type="submit" class="btn btn-primary submit" :disabled="sending" data-testid="upload-submit">
