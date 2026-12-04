@@ -10,6 +10,7 @@ import type {
   InvoicePage,
   InvoiceSummary,
   Proposal,
+  Trace,
 } from "../src/api/types";
 
 export const API = "http://api.test";
@@ -287,6 +288,87 @@ export const AUDIT_OK: AuditVerify = {
   head_hash: "3f9ac21b77d0c2a4e1f05b6d9a8c7e3f",
 };
 
+// GET /invoices/{id}/trace (#70), as the backend words it. A case without one answers 409.
+export const TRACES: Record<number, Trace> = {
+  37: {
+    invoice_id: uuid(37),
+    proposal_id: proposalId(37),
+    agent_ran: true,
+    skipped: null,
+    steps: [
+      { kind: "rules", floor: "clarify", flags: ["iban_not_current"] },
+      { kind: "model", purpose: "agent", status: "ok", input_tokens: 1240, output_tokens: 96, ms: 820 },
+      {
+        kind: "tool",
+        tool: "get_vendor",
+        input: "The invoice's vendor in master data",
+        result: "Vendor V002, 1 bank account; the invoice's IBAN was never seen for this vendor",
+        ref: "ev-7f3a-1",
+        ms: 210,
+        cited: true,
+      },
+      {
+        kind: "tool",
+        tool: "find_similar_invoices",
+        input: "Earlier invoices of the same vendor",
+        result: "No possible duplicate",
+        ref: "ev-7f3a-2",
+        ms: 340,
+        cited: true,
+      },
+      {
+        kind: "tool",
+        tool: "get_purchase_order",
+        input: "The purchase order printed on the invoice",
+        result: "PO-2026-0012: 0 earlier invoices billed on it, remaining net 1556.32 EUR",
+        ref: "ev-7f3a-3",
+        ms: 180,
+        cited: false,
+      },
+      { kind: "model", purpose: "agent", status: "ok", input_tokens: 1880, output_tokens: 314, ms: 2400 },
+      {
+        kind: "decision",
+        rule_floor: "clarify",
+        proposed_action: "block",
+        agent_action: "block",
+        final_action: "block",
+        stop_reason: "completed",
+      },
+    ],
+    totals: { tool_calls: 4, max_tool_calls: 8, ms: 3950, input_tokens: 3120, output_tokens: 410, cost_usd: 0 },
+  },
+  33: {
+    invoice_id: uuid(33),
+    proposal_id: proposalId(33),
+    agent_ran: true,
+    skipped: null,
+    steps: [
+      { kind: "rules", floor: "clarify", flags: ["injection_suspected"] },
+      { kind: "model", purpose: "agent", status: "ok", input_tokens: 1410, output_tokens: 88, ms: 760 },
+      {
+        kind: "tool",
+        tool: "get_vendor",
+        input: "The invoice's vendor in master data",
+        result: "Vendor V003, 1 bank account; the invoice's IBAN is the vendor's current account",
+        ref: "ev-91c2-1",
+        ms: 190,
+        cited: false,
+      },
+      { kind: "model", purpose: "agent", status: "ok", input_tokens: 1650, output_tokens: 140, ms: 1900 },
+      { kind: "refused", ref: "ev-0001-9" },
+      {
+        kind: "decision",
+        rule_floor: "clarify",
+        proposed_action: "approve",
+        agent_action: "clarify",
+        final_action: "clarify",
+        stop_reason: "forged_evidence",
+      },
+    ],
+    totals: { tool_calls: 2, max_tool_calls: 8, ms: 2850, input_tokens: 3060, output_tokens: 228, cost_usd: 0 },
+  },
+};
+
 export const etagOf = (p: Proposal, version = 4) => `"${p.id}.${version}"`;
 
 type Handler = (route: Route, request: Request) => Promise<void> | void;
@@ -300,6 +382,7 @@ export interface MockOptions {
   upload?: Handler;
   audit?: Handler;
   pdf?: Handler;
+  trace?: Handler;
 }
 
 export function json(route: Route, status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -354,6 +437,13 @@ export async function mockApi(p: Page, options: MockOptions = {}): Promise<Reque
       return options.pdf
         ? options.pdf(route, request)
         : route.fulfill({ status: 200, contentType: "application/pdf", path: SEED_PDF });
+    }
+    if (path.endsWith("/trace")) {
+      if (options.trace) return options.trace(route, request);
+      const found = TRACES[lastNumber(path)];
+      return found
+        ? json(route, 200, found)
+        : json(route, 409, { code: "not_ready", message: "no finished run" });
     }
     if (path.startsWith("/invoices/")) {
       if (options.invoice) return options.invoice(route, request);

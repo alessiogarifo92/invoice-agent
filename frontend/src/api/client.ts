@@ -11,6 +11,7 @@ import type {
   InvoicePage,
   InvoiceSummary,
   Proposal,
+  Trace,
 } from "./types";
 
 export type ApiErrorKind =
@@ -119,6 +120,7 @@ export interface Api {
   ): Promise<{ result: DecisionResult; etag: string | null }>;
   upload(file: File, token: string): Promise<{ invoice: InvoiceAccepted; created: boolean }>;
   verifyAudit(): Promise<AuditVerify>;
+  getTrace(invoiceId: string): Promise<Trace>;
   pdfUrl(id: string): string;
 }
 
@@ -198,6 +200,7 @@ export function createApi(
       return { invoice: body as InvoiceAccepted, created: response.status === 202 };
     },
     verifyAudit: () => get<AuditVerify>("/audit/verify"),
+    getTrace: (invoiceId) => get<Trace>(`/invoices/${id(invoiceId)}/trace`),
     pdfUrl: (invoiceId) => `${base}/invoices/${id(invoiceId)}/pdf`,
   };
 }

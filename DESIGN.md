@@ -40,6 +40,8 @@ Action colours are never the only signal: every badge also carries its word (Blo
 4. **Audit chain**: vertical timeline of stamps (actor · event · time · `#hash ← #prev`), the pending reviewer step greyed until decided.
 5. **Verdict band** (#67, variant A "Action band"; canvas https://claude.ai/artifact/GCrUB6jbuzXXsTvJ9Jq2Sk): the top of a case sits on the action's background (`block-bg` / `clarify-bg` / `approve-bg`), radius 12, 6px left rule in the action colour, padding 24 (16 on phones). Eyebrow: action icon + "Proposed action · Block" (· status once closed), Public Sans 600 14 caps +0.08em in the action colour (`clarify-text` for Clarify). Headline Space Grotesk 600 44/1.08 (34 on phones), meaning sentence in ink. Contrast of every band text pair is unit-tested on the real tokens.
 6. **Chain mark** (#67, variant B): three 10px nodes joined by lines, read → check → decide, 2px `accent` stroke, the last one filled (the human decision), before the wordmark on every screen size; decorative (`aria-hidden`). The favicon (`public/favicon.svg`) is the same chain.
+7. **Case steps** (#71, trace direction A with the "Refused" row from C; canvas https://claude.ai/artifact/MFBrpsYDUWUsotUC7VSSDF): the section "How the agent got here", after the agent's reading, only when the agent ran. Chips on `tint` (pill, mono 13): tool calls of the limit · time · tokens · cost. Then a numbered list like the evidence list: 28px number circles on `tint`, the rules step and the decision tinted in their action colours, a refused reference on `block-bg` with "Refused ·" in `block`. Each step: a plain-language title (600), the backend's summary in `muted` 15, the record line in mono 13 (tool · ms · ref). A tool step opens its detail (asked · returned · cited) in a `tint` box, one open at a time; the toggle is a 44px target. Old runs without timings say so once.
+8. **Threat table** (evaluation page, #74, direction C "Evidence ledger"; same canvas): one row per anomaly type in a radius-12 box (cases · rules · agent + gate · never approved), every ✓/✗ with its word (a miss names the action chosen, in `block`), the three layer numbers on `tint` tiles, known limits below. On phones each threat becomes a card. Exception to the copy rules: real model names are shown on this page only, in the model comparison.
 
 ## Motion
 | Token | Value | Applies to |
@@ -50,7 +52,7 @@ Action colours are never the only signal: every badge also carries its word (Blo
 | `ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | everything entering or changing |
 | `ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | drawer slide only (never while resizing: the width follows the pointer with no transition) |
 
-The verdict band's tint fades in from `ground` over `dur-move` (180ms, `ease-out`; 0 with reduced motion). Never animated: the inbox list on load, the verdict headline, amounts, the waking/budget banners. Nothing scales from 0. `prefers-reduced-motion`: durations drop to 0 except colour changes.
+A case step's detail opens over `dur-move` (180ms, `ease-out`, height + opacity; 0 with reduced motion); nothing else in the trace moves. The verdict band's tint fades in from `ground` over `dur-move` (180ms, `ease-out`; 0 with reduced motion). Never animated: the inbox list on load, the verdict headline, amounts, the waking/budget banners. Nothing scales from 0. `prefers-reduced-motion`: durations drop to 0 except colour changes.
 
 ## States that every screen must show
 - Server waking up (Render free tier, ~30 s): status banner, content stays readable.
@@ -58,4 +60,4 @@ The verdict band's tint fades in from `ground` over `dur-move` (180ms, `ease-out
 - Empty inbox, extraction failed, loading a case.
 
 ## Copy rules
-Plain language first, rule IDs second. No model names in the UI. Every screen states that the data is synthetic.
+Plain language first, rule IDs second. No model names in the UI, except the model comparison on the evaluation page (#74). Every screen states that the data is synthetic.
