@@ -105,6 +105,18 @@ def test_exhausted_until_is_upserted(app_engine: Engine) -> None:
     assert ledger.exhausted_until("groq") is None
 
 
+def test_a_later_write_never_shortens_an_active_block(app_engine: Engine) -> None:
+    # #54: last writer used to win, so a short reset could cut a daily block.
+    ledger = SqlLedger(app_engine)
+    ledger.set_exhausted_until("gemini", NOW + timedelta(hours=8), "gemini-3.6-flash")
+    ledger.set_exhausted_until("gemini", NOW + timedelta(seconds=30), "gemini-3.6-flash")
+    assert ledger.exhausted_until("gemini", "gemini-3.6-flash") == NOW + timedelta(hours=8)
+    # An expired block does not hold a new one back.
+    ledger.set_exhausted_until("groq", NOW - timedelta(days=1))
+    ledger.set_exhausted_until("groq", NOW + timedelta(minutes=5))
+    assert ledger.exhausted_until("groq") == NOW + timedelta(minutes=5)
+
+
 def test_a_model_block_is_its_own_row_beside_the_provider_block(app_engine: Engine) -> None:
     # The restricted app role writes both scopes (#51).
     ledger = SqlLedger(app_engine)

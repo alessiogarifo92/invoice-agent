@@ -45,7 +45,9 @@ class Ledger(Protocol):
         """The block on exactly this scope: model "" is the whole provider (#51)."""
         ...
 
-    def set_exhausted_until(self, provider: str, until: datetime, model: str = "") -> None: ...
+    def set_exhausted_until(self, provider: str, until: datetime, model: str = "") -> None:
+        """Block this scope until `until`, never shortening a later block already set (#54)."""
+        ...
 
 
 class InMemoryLedger:
@@ -78,7 +80,8 @@ class InMemoryLedger:
         return self.budget.get((provider, model))
 
     def set_exhausted_until(self, provider: str, until: datetime, model: str = "") -> None:
-        self.budget[(provider, model)] = until
+        current = self.budget.get((provider, model))
+        self.budget[(provider, model)] = until if current is None else max(current, until)
 
 
 class SqlLedger:
@@ -152,7 +155,8 @@ class SqlLedger:
                     "INSERT INTO budget_state (provider, model, exhausted_until, updated_at) "
                     "VALUES (:provider, :model, :until, now()) "
                     "ON CONFLICT (provider, model) DO UPDATE "
-                    "SET exhausted_until = EXCLUDED.exhausted_until, updated_at = now()"
+                    "SET exhausted_until = GREATEST(budget_state.exhausted_until, "
+                    "EXCLUDED.exhausted_until), updated_at = now()"
                 ),
                 {"provider": provider, "model": model, "until": until},
             )
