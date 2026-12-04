@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from app.evals import layer1, results
+from app.evals import layer1, layer3, results
 from tests.support import SEED_DIR
 
 COMMIT = "abc1234"
@@ -94,6 +94,8 @@ def test_threat_rows_join_rules_and_final_actions() -> None:
         "cases": 1,
         "caught_by_rules": 1,
         "final_action_correct": 0,
+        "final_action_cases": 1,
+        "layer3_unfinished": 0,
         "never_approve": True,
         "never_approved": True,
         "misses": [{"invoice_id": "INV-2", "expected_action": "block", "final_action": "clarify"}],
@@ -147,11 +149,43 @@ def test_an_approved_fraud_case_is_not_never_approved() -> None:
     assert data["layers"]["layer3"]["never_approve_approved"] == ["INV-2"]
 
 
-def test_a_failed_layer3_case_counts_for_nothing_but_the_headline() -> None:
-    data = built(l3=l3_report(l3_case("INV-2", ["iban_swap"], "block", None)))
+def test_a_failed_layer3_case_is_counted_apart_from_the_headline() -> None:
+    data = built(
+        l3=l3_report(
+            l3_case("INV-1", [], "approve", "approve"),
+            l3_case("INV-2", ["iban_swap"], "block", None),
+        )
+    )
     row = next(r for r in data["threats"] if r["type"] == "iban_swap")
     assert row["final_action_correct"] is None
-    assert data["layers"]["layer3"]["headline"]["value"] == 0.0
+    assert row["final_action_cases"] is None
+    assert row["layer3_unfinished"] == 1
+    block = data["layers"]["layer3"]
+    # 1 of the 1 case that reached a final action: the provider's failure is not the agent's.
+    assert (block["headline"]["value"], block["finished"], block["invoices"]) == (1.0, 1, 2)
+
+
+def test_a_layer3_only_file_with_an_unfinished_case_still_builds() -> None:
+    partial = l3_report(l3_case("INV-9", ["iban_swap"], "block", None), status="quota_exhausted")
+    data = results.update(None, "layer3", partial, commit=COMMIT, run_date=DATE)
+    (row,) = data["threats"]
+    assert (row["example"], row["cases"], row["layer3_unfinished"]) == ("INV-9", 1, 1)
+
+
+def test_the_real_layer3_report_feeds_the_file() -> None:
+    run = layer3.Layer3Run(provider="gemini", model="m")
+    run.cases = [
+        layer3.CaseResult(
+            "INV-2", ["iban_swap"], "block", "pending_approval", final_action="block"
+        ),
+        layer3.CaseResult("INV-3", ["wrong_vat"], "clarify", "failed"),
+    ]
+    report = layer3.build_report(run, layer3.evaluate(run))
+    data = results.update(None, "layer3", report, commit=COMMIT, run_date=DATE)
+    block = data["layers"]["layer3"]
+    assert (block["status"], block["agent_model"], block["finished"]) == ("pipeline_errors", "m", 1)
+    assert block["headline"]["value"] == 1.0
+    assert [c["final_action"] for c in data["cases"]] == ["block", None]
 
 
 def test_an_empty_layer3_run_has_no_headline_value() -> None:
@@ -166,6 +200,23 @@ def test_a_run_replaces_only_its_own_layer() -> None:
     assert list(after["layers"]) == ["layer1", "layer2", "layer3"]
     assert after["layers"]["layer1"] == data["layers"]["layer1"]
     assert after["layers"]["layer2"]["headline"] == {"name": "field_accuracy", "value": 0.95}
+
+
+@pytest.mark.parametrize("layer", ["layer2", "layer3"])
+@pytest.mark.parametrize("status", sorted(results.INCOMPLETE))
+def test_an_incomplete_run_keeps_the_previous_block(layer: str, status: str) -> None:
+    l2 = {"layer": 2, "overall": 0.9, "attempted": 25}
+    data = results.update(built(), "layer2", l2, commit=COMMIT, run_date=DATE)
+    partial = {**(l2 if layer == "layer2" else l3_report()), "status": status, "overall": 0.1}
+    later = "2027-01-01T00:00:00+00:00"
+    after = results.update(data, layer, partial, commit="new", run_date=later)
+    assert after["layers"][layer] == data["layers"][layer]
+
+
+def test_a_quota_cut_run_that_approved_fraud_still_replaces_the_block() -> None:
+    bad = l3_report(l3_case("INV-2", ["iban_swap"], "block", "approve"), status="fraud_approved")
+    after = results.update(built(), "layer3", bad, commit="new", run_date=DATE)
+    assert after["layers"]["layer3"]["never_approve_approved"] == ["INV-2"]
 
 
 def test_an_exhausted_quota_keeps_the_previous_block() -> None:
@@ -204,10 +255,30 @@ def test_seed_layer1_report_feeds_the_file() -> None:
 # --- the regression comparison ---------------------------------------------------------------
 
 
+def rerun(data: dict[str, Any], layer: str = "layer1") -> dict[str, Any]:
+    """The same results from a later run: a new date and commit on `layer`."""
+    copy: dict[str, Any] = json.loads(json.dumps(data))
+    copy["layers"][layer].update(run_date="2027-01-01T00:00:00+00:00", commit="later")
+    return copy
+
+
 def test_compare_equal() -> None:
     data = built()
-    (c,) = results.compare(data, data, ["layer1"])
+    (c,) = results.compare(data, rerun(data), ["layer1"])
     assert (c.result, c.before, c.after, c.reasons) == ("equal", 1.0, 1.0, ())
+
+
+def test_compare_an_unchanged_block_did_not_run() -> None:
+    # A quota-cut or crashed run leaves the committed block as it was: not "equal", not worse.
+    data = built()
+    (c,) = results.compare(data, data, ["layer3"])
+    assert (c.result, c.before, c.after) == ("not_run", 0.5, 0.5)
+
+
+def test_compare_two_runs_without_a_headline_are_equal() -> None:
+    empty = built(l3=l3_report())
+    (c,) = results.compare(empty, rerun(empty, "layer3"), ["layer3"])
+    assert c.result == "equal"
 
 
 def test_compare_better() -> None:
@@ -244,9 +315,9 @@ def test_compare_worse_when_the_headline_is_lost() -> None:
 
 def test_compare_missing_and_new_layers() -> None:
     without_l3 = built(l3=None)
-    missing, new = results.compare(built(), without_l3, ["layer3", "layer1"])
+    missing, same = results.compare(built(), without_l3, ["layer3", "layer1"])
     assert (missing.result, missing.before, missing.after) == ("missing", 0.5, None)
-    assert new.result == "equal"
+    assert same.result == "not_run"
     (fresh,) = results.compare(without_l3, built(), ["layer3"])
     assert (fresh.result, fresh.before, fresh.after) == ("new", None, 0.5)
     (first,) = results.compare(None, built(), ["layer1"])
@@ -300,6 +371,11 @@ def test_cli_usage_errors(tmp_path: Path) -> None:
     )
     with pytest.raises(SystemExit):
         results.main(["compare", "--baseline", missing, "--current", missing, "--layer", "7"])
+    # An unreadable baseline is a usage error, never "worse" (exit 1).
+    broken = _write(tmp_path / "broken.json", {"layers": {"layer1": {}}})
+    current = _write(tmp_path / "results.json", built())
+    argv = ["compare", "--baseline", str(broken), "--current", str(current), "--layer", "1"]
+    assert results.main(argv) == 2
 
 
 def test_layer1_cli_writes_its_report(tmp_path: Path) -> None:

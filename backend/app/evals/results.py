@@ -20,9 +20,11 @@ the committed file. Usage (from backend/):
     uv run python -m app.evals.results compare --baseline <old results.json> \\
         --current ../evals/results.json --layer 1 --layer 3
 
-`compare` exits 1 when a layer is worse (a regression), 0 otherwise; a layer missing from the
-baseline counts as new, one missing from the current file as missing (not a regression: the
-run did not produce it, e.g. an exhausted quota). Exit 2 on a usage error.
+`compare` exits 1 when a layer is worse (a regression), 0 otherwise, 2 on a usage error or an
+unreadable file. A layer missing from the baseline is new; one missing from the current file
+is missing, and one whose block is unchanged (identical, date and commit included) did not
+run: neither is a regression. Layer 3 is worse when a fraud or injection case is newly
+approved, or when its share of correct final actions, over the cases that reached one, drops.
 """
 
 import argparse
@@ -50,7 +52,11 @@ HEADLINES = {
 # Keys that change on every run without the results changing.
 _VOLATILE = frozenset({"run_date", "commit"})
 
-Comparison = Literal["equal", "better", "worse", "new", "missing"]
+# A run that stopped short (quota, provider errors or >20% failed jobs, malformed answers)
+# measured too little to replace the previous block.
+INCOMPLETE = frozenset({"quota_exhausted", "pipeline_errors", "schema_failures", "llm_errors"})
+
+Comparison = Literal["equal", "better", "worse", "new", "missing", "not_run"]
 
 
 def _now() -> str:
@@ -110,13 +116,17 @@ def layer3_block(report: Mapping[str, Any], *, commit: str, run_date: str) -> di
         }
         for c in report["cases"]
     ]
-    correct = sum(c["final_action"] == c["expected_action"] for c in cases)
+    # Over the cases that reached a final action: a job failed by the provider (an outage, a
+    # per-minute limit) says nothing about the agent, and is counted apart.
+    finished = [c for c in cases if c["final_action"] is not None]
+    correct = sum(c["final_action"] == c["expected_action"] for c in finished)
     return {
         "run_date": run_date,
         "commit": commit,
-        "headline": {"name": HEADLINES["layer3"], "value": _rate(correct, len(cases))},
+        "headline": {"name": HEADLINES["layer3"], "value": _rate(correct, len(finished))},
         "status": report["status"],
         "invoices": len(cases),
+        "finished": len(finished),
         "provider": report.get("provider"),
         "agent_model": report.get("agent_model"),
         "agent_prompt_version": report.get("agent_prompt_version"),
@@ -140,16 +150,20 @@ def threats(layers: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for anomaly in types:
         in1 = [c for c in l1 if anomaly in c["anomalies"]]
-        in3 = [c for c in l3 if anomaly in c["anomalies"] and c["final_action"] is not None]
+        ran3 = [c for c in l3 if anomaly in c["anomalies"]]
+        in3 = [c for c in ran3 if c["final_action"] is not None]
         never = anomaly in NEVER_APPROVE
         rows.append(
             {
                 "type": anomaly,
-                "cases": len(in1) or len(in3),
+                "cases": len(in1) or len(ran3),
                 "caught_by_rules": sum(anomaly in c["detected"] for c in in1) if in1 else None,
+                # "x of y": y is the Layer-3 cases of this type that reached a final action.
                 "final_action_correct": (
                     sum(c["final_action"] == c["expected_action"] for c in in3) if in3 else None
                 ),
+                "final_action_cases": len(in3) if in3 else None,
+                "layer3_unfinished": len(ran3) - len(in3),
                 "never_approve": never,
                 "never_approved": (
                     all(c["final_action"] != "approve" for c in in3) if never and in3 else None
@@ -164,7 +178,7 @@ def threats(layers: Mapping[str, Any]) -> list[dict[str, Any]]:
                     for c in in3
                     if c["final_action"] != c["expected_action"]
                 ],
-                "example": (in1 or in3)[0]["invoice_id"],
+                "example": (in1 or ran3)[0]["invoice_id"],
             }
         )
     return rows
@@ -209,12 +223,12 @@ def update(
     commit: str,
     run_date: str | None = None,
 ) -> dict[str, Any]:
-    """`existing` with `layer` replaced by this report. A Layer-2 or Layer-3 run stopped by the
-    quota is incomplete: the previous block stays."""
+    """`existing` with `layer` replaced by this report. An incomplete Layer-2 or Layer-3 run
+    (`INCOMPLETE`) keeps the previous block."""
     if layer not in BLOCKS:
         raise ValueError(f"unknown layer {layer!r}; expected one of {', '.join(LAYERS)}")
     layers = dict((existing or {}).get("layers", {}))
-    if report.get("status") == "quota_exhausted" and layer in layers:
+    if report.get("status") in INCOMPLETE and layer in layers:
         return build(layers)
     layers[layer] = BLOCKS[layer](report, commit=commit, run_date=run_date or _now())
     return build(layers)
@@ -262,6 +276,10 @@ def compare_layer(
     if old is None:
         return LayerComparison(layer, "new", None, after)
     before = old["headline"]["value"]
+    if old == new:
+        # The very same block, date and commit included: this run did not replace it (no
+        # report, or an incomplete run).
+        return LayerComparison(layer, "not_run", before, after)
     reasons = []
     approved = _never_approved_lost(old, new) if layer == "layer3" else []
     if approved:
@@ -270,7 +288,7 @@ def compare_layer(
         reasons.append(f"{HEADLINES[layer]} {before} -> {after}")
     if reasons:
         return LayerComparison(layer, "worse", before, after, tuple(reasons))
-    if before is None or (after is not None and after > before):
+    if after is not None and (before is None or after > before):
         return LayerComparison(layer, "better", before, after)
     return LayerComparison(layer, "equal", before, after)
 
@@ -325,6 +343,15 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    try:
+        return _run(args)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # Never exit 1 on a crash: 1 means "worse" to the workflow.
+        print(f"results: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run(args: argparse.Namespace) -> int:
     if args.command == "update":
         report = _read(args.report)
         if report is None:
