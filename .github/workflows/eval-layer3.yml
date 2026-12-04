@@ -14,6 +14,12 @@ name: eval-layer3
 # - A manual run: results as an artifact; with `publish`, on main, it opens the PR and the issue
 #   as the nightly does. Otherwise (or on any other branch) it is a dry run that only writes
 #   what it would open into the run summary.
+# - Model comparison (#73): on Sundays' nightly, and on a manual run whose `compare_models` is
+#   set, the other agent models run after the default one, one after another (at most
+#   MAX_MODELS in all, 15 invoices each, each its own free daily quota), without a same-provider
+#   fallback. Each model gets a block under `models` in evals/results.json (correct final
+#   actions, median time, estimated paid-tier cost per case); a model block is never a
+#   regression. Groq runs only when the GROQ_API_KEY_CI secret is set.
 # A workflow of its own, so that adding a label never re-runs the rest of CI.
 on:
   schedule:
@@ -32,6 +38,10 @@ on:
         description: "Same-provider fallback agent model on overload (none: off)"
         required: false
         default: "gemini-3.5-flash-lite"
+      compare_models:
+        description: "Other agent models to compare, provider:model, comma-separated (empty: none)"
+        required: false
+        default: ""
       publish:
         description: "Open the results PR and the regression issue (off: dry run)"
         type: boolean
@@ -54,7 +64,7 @@ jobs:
       (github.event.action != 'labeled' || github.event.label.name == 'eval-l3') &&
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     # One run per branch and event at a time: a newer push cancels the older PR run's quota
     # spend; the nightly and a manual run on main never cancel each other.
     concurrency:
@@ -87,6 +97,12 @@ jobs:
       AGENT_MODEL_INPUT: ${{ github.event.inputs.agent_model }}
       # As on the live service (#42): the agent model, then flash-lite when it is overloaded.
       AGENT_FALLBACK_INPUT: ${{ github.event.inputs.agent_fallback_model || 'gemini-3.5-flash-lite' }}
+      COMPARE_INPUT: ${{ github.event.inputs.compare_models }}
+      # Sundays' comparison: the same-provider fallback, and Groq's agent model when its key is set.
+      WEEKLY_MODELS: "gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-120b"
+      # The default model counts as one: at most two more per run, so the free quotas hold.
+      MAX_MODELS: "3"
+      GROQ_KEY: ${{ secrets.GROQ_API_KEY_CI }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -117,14 +133,75 @@ jobs:
           uv run python -m app.evals.layer3 --seed-dir ../data/seed \
             --report ../evals/out/layer3-report.json
           echo "exit=$?" >> "$GITHUB_OUTPUT"
+      - name: Pick the models to compare
+        id: models
+        run: |
+          extra=""
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then extra="$COMPARE_INPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$(date -u +%u)" = "7" ]; then
+            extra="$WEEKLY_MODELS"
+          fi
+          echo "extra=$extra" >> "$GITHUB_OUTPUT"
+      - name: Layer-3 eval on the other agent models
+        if: steps.models.outputs.extra != ''
+        working-directory: backend
+        env:
+          EXTRA: ${{ steps.models.outputs.extra }}
+        # Each run is reported, never gated: a comparison model is not the one in production.
+        run: |
+          mkdir -p ../evals/out/models
+          count=1
+          IFS=',' read -ra entries <<< "$EXTRA"
+          for entry in "${entries[@]}"; do
+            entry="${entry//[[:space:]]/}"
+            [ -n "$entry" ] || continue
+            if ! [[ "$entry" =~ ^(gemini|groq):[A-Za-z0-9._/-]+$ ]]; then
+              echo "::warning::skipped \"$entry\": expected provider:model (gemini or groq)"; continue
+            fi
+            if [ "$count" -ge "$MAX_MODELS" ]; then
+              echo "::warning::skipped $entry: at most $MAX_MODELS models per run"; continue
+            fi
+            provider="${entry%%:*}" model="${entry#*:}"
+            if [ "$provider" = "groq" ] && [ -z "$GROQ_KEY" ]; then
+              echo "::notice::skipped $entry: no GROQ_API_KEY_CI secret"; continue
+            fi
+            count=$((count + 1))
+            echo "::group::$entry"
+            (
+              export LLM_PROVIDER="$provider" "LLM_MODEL_AGENT_${provider^^}=$model"
+              if [ "$provider" = "groq" ]; then export GROQ_API_KEY="$GROQ_KEY"; fi
+              uv run python -m app.evals.layer3 --seed-dir ../data/seed \
+                --report "../evals/out/models/layer3-${model//\//_}.json"
+            ) || echo "::warning::$entry: the Layer-3 run did not pass (see its report)"
+            echo "::endgroup::"
+          done
       - name: Write evals/results.json
         working-directory: backend
+        env:
+          EXTRA: ${{ steps.models.outputs.extra }}
         run: |
           uv run python -m app.evals.results update --results ../evals/results.json \
             --layer 1 --report ../evals/out/layer1-report.json --commit "$GITHUB_SHA"
           if [ -f ../evals/out/layer3-report.json ]; then
             uv run python -m app.evals.results update --results ../evals/results.json \
               --layer 3 --report ../evals/out/layer3-report.json --commit "$GITHUB_SHA"
+          fi
+          # Model blocks only when the comparison ran: a nightly's timing alone moves every day
+          # and would open a results PR each time.
+          if [ -n "$EXTRA" ]; then
+            for report in ../evals/out/layer3-report.json ../evals/out/models/*.json; do
+              [ -f "$report" ] || continue
+              uv run python -m app.evals.results update-model --results ../evals/results.json \
+                --report "$report" --commit "$GITHUB_SHA"
+            done
+            {
+              echo "### Agent models compared"
+              echo "| model | status | correct | median time | est. cost per case |"
+              echo "| --- | --- | --- | --- | --- |"
+              jq -r '.models // {} | to_entries[] | .value |
+                "| \(.agent_model) | \(.status) | \(.final_action_correct)/\(.finished) of \(.invoices)" +
+                " | \(.median_ms // "-") ms | $\(.cost_usd_per_case // "-") |"' ../evals/results.json
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           cp ../evals/results.json ../evals/out/results.json
       - name: Compare with the committed results
@@ -158,6 +235,7 @@ jobs:
           path: |
             evals/out/layer1-report.json
             evals/out/layer3-report.json
+            evals/out/models/
             evals/out/results.json
             evals/out/compare.txt
           if-no-files-found: warn

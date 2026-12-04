@@ -24,6 +24,10 @@ labelled `eval-l3` or a manual dispatch. Usage (from backend/):
 - Exhausted quota stops the run and passes with a warning (status "quota_exhausted"): the
   free tier ran out, not the code. Everything else (agent stop reasons, escalations, cases
   whose final action is weaker than the seed's expected action) is reported, not gated.
+- Per case (#73): the wall time of its worker pass, its tokens over every call (extraction
+  and agent), and their estimated paid-tier cost (`app/evals/pricing.py`). The model
+  comparison runs this module once per agent model, LLM_PROVIDER and
+  LLM_MODEL_AGENT_<PROVIDER> set per run.
 
 Exit codes: 0 pass, 1 gate failure, 2 configuration error (no admin URL, no API key).
 """
@@ -40,6 +44,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -54,6 +59,7 @@ from app.agent.triage import TriageAgent
 from app.config import Settings
 from app.db import normalize_url
 from app.evals.layer1 import NEVER_APPROVE
+from app.evals.pricing import estimate_usd
 from app.extraction.prompt import PROMPT_VERSION
 from app.ingestion import store
 from app.ingestion.upload import inspect_pdf
@@ -129,6 +135,12 @@ class CaseResult:
     flags: list[str] = field(default_factory=list)
     llm_calls: int = 0
     error: str | None = None
+    # #73: wall time of the worker pass, tokens over all the invoice's calls (extraction and
+    # agent), and what they would cost on the paid tier (None: a model without a list price).
+    ms: int | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None
 
     @property
     def never_approve(self) -> bool:
@@ -139,6 +151,7 @@ class CaseResult:
 class Layer3Run:
     provider: str
     model: str
+    extract_model: str | None = None
     cases: list[CaseResult] = field(default_factory=list)
     quota_exhausted: bool = False
     usage: Usage = field(default_factory=Usage)
@@ -161,7 +174,7 @@ def _upload(engine: Engine, seed_dir: Path, seed_id: str) -> str:
     return str(record.id)
 
 
-def _outcome(engine: Engine, invoice_id: str, case: CaseResult) -> None:
+def _outcome(engine: Engine, invoice_id: str, case: CaseResult, on: date) -> None:
     with engine.connect() as conn:
         case.status = conn.execute(
             text("SELECT status FROM invoices WHERE id = CAST(:id AS uuid)"), {"id": invoice_id}
@@ -189,10 +202,18 @@ def _outcome(engine: Engine, invoice_id: str, case: CaseResult) -> None:
                 {"id": invoice_id},
             ).scalars()
         )
-        case.llm_calls = conn.execute(
-            text("SELECT count(*) FROM llm_calls WHERE invoice_id = CAST(:id AS uuid)"),
+        calls = conn.execute(
+            text(
+                "SELECT model, count(*) AS n, COALESCE(sum(input_tokens), 0) AS i, "
+                "COALESCE(sum(output_tokens), 0) AS o FROM llm_calls "
+                "WHERE invoice_id = CAST(:id AS uuid) GROUP BY model"
+            ),
             {"id": invoice_id},
-        ).scalar_one()
+        ).all()
+    case.llm_calls = sum(int(c.n) for c in calls)
+    case.input_tokens = sum(int(c.i) for c in calls)
+    case.output_tokens = sum(int(c.o) for c in calls)
+    case.cost_usd = estimate_usd({c.model: (int(c.i), int(c.o)) for c in calls}, on)
     if proposal is not None and case.status == "pending_approval":
         case.rule_floor = proposal.rule_floor
         case.agent_action = proposal.agent_action
@@ -229,10 +250,16 @@ def run_layer3(
     limits: Limits | None = None,
     delay_s: float = DEFAULT_DELAY_S,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    today: Callable[[], date] = lambda: datetime.now(UTC).date(),
 ) -> Layer3Run:
     """Upload and process each case in turn; stops at the first invoice parked for quota."""
     primary = gateway.providers[0].name
-    run = Layer3Run(provider=primary, model=gateway.model_for(primary, "agent"))
+    run = Layer3Run(
+        provider=primary,
+        model=gateway.model_for(primary, "agent"),
+        extract_model=gateway.model_for(primary, "extract"),
+    )
     agent = TriageAgent(engine, gateway, limits)
     # One attempt per invoice: a retry would wait out its backoff in a later pass.
     worker = Worker(engine, gateway, owner="layer3", agent=agent, max_attempts=1)
@@ -243,8 +270,10 @@ def run_layer3(
         entry = index[seed_id]
         case = CaseResult(seed_id, list(entry["anomalies"]), entry["expected_action"], "queued")
         invoice_id = _upload(engine, seed_dir, seed_id)
+        started = clock()
         worker.run_once()
-        _outcome(engine, invoice_id, case)
+        case.ms = round((clock() - started) * 1000)
+        _outcome(engine, invoice_id, case, today())
         run.cases.append(case)
         if case.status == "awaiting_quota":
             run.quota_exhausted = True
@@ -294,6 +323,7 @@ def build_report(run: Layer3Run, verdict: Verdict) -> dict[str, Any]:
         "reasons": verdict.reasons,
         "provider": run.provider,
         "agent_model": run.model,
+        "extract_model": run.extract_model,
         "prompt_version": PROMPT_VERSION,
         "agent_prompt_version": AGENT_PROMPT_VERSION,
         "attempted": run.attempted,

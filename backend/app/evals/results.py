@@ -20,6 +20,13 @@ the committed file. Usage (from backend/):
     uv run python -m app.evals.results compare --baseline <old results.json> \\
         --current ../evals/results.json --layer 1 --layer 3
 
+Layer-3 runs on other agent models (#73) add one block each under `models`, keyed by the
+agent model: correct final actions, median time and estimated paid-tier cost per case. A
+model block is informational, never compared for regressions:
+
+    uv run python -m app.evals.results update-model --results ../evals/results.json \\
+        --report ../evals/out/layer3-<model>.json --commit <sha>
+
 `compare` exits 1 when a layer is worse (a regression), 0 otherwise, 2 on a usage error or an
 unreadable file. A layer missing from the baseline is new; one missing from the current file
 is missing, and one whose block is unchanged (identical, date and commit included) did not
@@ -29,6 +36,7 @@ approved, or when its share of correct final actions, over the cases that reache
 
 import argparse
 import json
+import statistics
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -138,6 +146,64 @@ def layer3_block(report: Mapping[str, Any], *, commit: str, run_date: str) -> di
 BLOCKS = {"layer1": layer1_block, "layer2": layer2_block, "layer3": layer3_block}
 
 
+# --- the model comparison (#73) -----------------------------------------------------------------
+
+
+def median(values: Sequence[float]) -> float | None:
+    """The median, the mean of the two middle values for an even count; None when empty."""
+    return float(statistics.median(values)) if values else None
+
+
+def model_block(report: Mapping[str, Any], *, commit: str, run_date: str) -> dict[str, Any]:
+    """One agent model's Layer-3 run. Time and cost are over the cases that reached a final
+    action: a job failed by the provider is counted in `failed`, not timed. The cost is None
+    when a finished case has no estimate (a model without a list price)."""
+    cases = report["cases"]
+    finished = [c for c in cases if c.get("final_action") is not None]
+    correct = sum(c["final_action"] == c["expected_action"] for c in finished)
+    timed = [c["ms"] for c in finished if c.get("ms") is not None]
+    costs = [c["cost_usd"] for c in finished if c.get("cost_usd") is not None]
+    cost = round(sum(costs) / len(costs), 6) if costs and len(costs) == len(finished) else None
+    model = report["agent_model"]
+    middle = median(timed)
+    return {
+        "run_date": run_date,
+        "commit": commit,
+        "provider": report.get("provider"),
+        "agent_model": model,
+        "extract_model": report.get("extract_model"),
+        "status": report["status"],
+        "invoices": len(cases),
+        "finished": len(finished),
+        "failed": sum(c["status"] == "failed" for c in cases),
+        "final_action_correct": correct,
+        "final_action_rate": _rate(correct, len(finished)),
+        "median_ms": round(middle) if middle is not None else None,
+        "cost_usd_per_case": cost,
+        # Cases whose proposal came from the same-provider fallback model, not this one.
+        "answered_by_other_model": sum(
+            1 for c in finished if c.get("agent_model") not in (None, model)
+        ),
+        "never_approve_approved": list(report.get("never_approve_approved", [])),
+    }
+
+
+def update_model(
+    existing: Mapping[str, Any] | None,
+    report: Mapping[str, Any],
+    *,
+    commit: str,
+    run_date: str | None = None,
+) -> dict[str, Any]:
+    """`existing` with this model's block replaced; an incomplete run keeps the previous one."""
+    layers = dict((existing or {}).get("layers", {}))
+    models = dict((existing or {}).get("models", {}))
+    name = report["agent_model"]
+    if not (report.get("status") in INCOMPLETE and name in models):
+        models[name] = model_block(report, commit=commit, run_date=run_date or _now())
+    return build(layers, models)
+
+
 # --- the derived views --------------------------------------------------------------------------
 
 
@@ -204,15 +270,18 @@ def cases(layers: Mapping[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def build(layers: Mapping[str, Any]) -> dict[str, Any]:
-    """The whole file from its layer blocks, keys in a stable order."""
+def build(layers: Mapping[str, Any], models: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The whole file from its layer and model blocks, keys in a stable order."""
     kept = {name: layers[name] for name in LAYERS if layers.get(name)}
-    return {
+    result: dict[str, Any] = {
         "schema": SCHEMA,
         "layers": kept,
         "threats": threats(kept),
         "cases": cases(kept),
     }
+    if models:
+        result["models"] = {name: models[name] for name in sorted(models)}
+    return result
 
 
 def update(
@@ -228,10 +297,11 @@ def update(
     if layer not in BLOCKS:
         raise ValueError(f"unknown layer {layer!r}; expected one of {', '.join(LAYERS)}")
     layers = dict((existing or {}).get("layers", {}))
+    models = (existing or {}).get("models")
     if report.get("status") in INCOMPLETE and layer in layers:
-        return build(layers)
+        return build(layers, models)
     layers[layer] = BLOCKS[layer](report, commit=commit, run_date=run_date or _now())
-    return build(layers)
+    return build(layers, models)
 
 
 def _stable(value: Any) -> Any:
@@ -333,6 +403,11 @@ def _parser() -> argparse.ArgumentParser:
     up.add_argument("--report", type=Path, required=True)
     up.add_argument("--commit", required=True)
     up.add_argument("--run-date", default=None, help="ISO time of the run (default: now)")
+    um = sub.add_parser("update-model", help="replace one agent model's block from a report")
+    um.add_argument("--results", type=Path, required=True)
+    um.add_argument("--report", type=Path, required=True)
+    um.add_argument("--commit", required=True)
+    um.add_argument("--run-date", default=None, help="ISO time of the run (default: now)")
     cmp = sub.add_parser("compare", help="exit 1 when a layer is worse than the baseline")
     cmp.add_argument("--baseline", type=Path, required=True)
     cmp.add_argument("--current", type=Path, required=True)
@@ -352,17 +427,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
-    if args.command == "update":
+    if args.command in ("update", "update-model"):
         report = _read(args.report)
         if report is None:
             print(f"results: no report at {args.report}", file=sys.stderr)
             return 2
-        merged = update(
-            _read(args.results), args.layer, report, commit=args.commit, run_date=args.run_date
-        )
+        existing = _read(args.results)
+        if args.command == "update":
+            merged = update(
+                existing, args.layer, report, commit=args.commit, run_date=args.run_date
+            )
+            what = args.layer
+        else:
+            merged = update_model(existing, report, commit=args.commit, run_date=args.run_date)
+            what = f"model {report['agent_model']}"
         args.results.parent.mkdir(parents=True, exist_ok=True)
         args.results.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
-        print(f"results: {args.layer} written to {args.results}")
+        print(f"results: {what} written to {args.results}")
         return 0
 
     current = _read(args.current)

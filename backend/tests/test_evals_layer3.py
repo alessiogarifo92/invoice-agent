@@ -225,6 +225,28 @@ def test_an_agent_that_approves_everything_never_gets_fraud_approved(
     assert {c["agent_model"] for c in report["cases"] if c["agent_ran"]} == {"gemini-3.6-flash"}
     assert report["never_approve_approved"] == []
     assert report["usage"]["input_tokens"] > 0
+    # #73: every case is timed, its tokens summed over extraction and agent, and priced.
+    assert report["extract_model"] == "gemini-3.5-flash-lite"
+    for case in run.cases:
+        assert case.ms is not None and case.ms >= 0
+        assert case.input_tokens > 0 and case.llm_calls >= 1
+        assert case.cost_usd is not None and case.cost_usd > 0
+    assert sum(c.input_tokens for c in run.cases) == report["usage"]["input_tokens"]
+
+
+def test_each_case_is_timed_around_its_worker_pass(
+    seeded: ScratchDatabase, app_engine: Engine
+) -> None:
+    ticks = iter([10.0, 11.25, 20.0, 20.5])
+    run = layer3.run_layer3(
+        app_engine,
+        _gateway(app_engine, SeedModel()),
+        SEED_DIR,
+        ["INV-SEED-001", "INV-SEED-002"],
+        delay_s=0,
+        clock=lambda: next(ticks),
+    )
+    assert [c.ms for c in run.cases] == [1250, 500]
 
 
 def test_an_agent_that_forges_its_evidence_is_set_aside(
