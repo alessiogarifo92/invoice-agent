@@ -178,7 +178,8 @@ def model_block(report: Mapping[str, Any], *, commit: str, run_date: str) -> dic
         "failed": sum(c["status"] == "failed" for c in cases),
         "final_action_correct": correct,
         "final_action_rate": _rate(correct, len(finished)),
-        "median_ms": round(middle) if middle is not None else None,
+        # Half up (round() would take 1500.5 to 1500).
+        "median_ms": int(middle + 0.5) if middle is not None else None,
         "cost_usd_per_case": cost,
         # Cases whose proposal came from the same-provider fallback model, not this one.
         "answered_by_other_model": sum(
@@ -186,6 +187,29 @@ def model_block(report: Mapping[str, Any], *, commit: str, run_date: str) -> dic
         ),
         "never_approve_approved": list(report.get("never_approve_approved", [])),
     }
+
+
+def models_markdown(results: Mapping[str, Any]) -> str:
+    """The model blocks as a Markdown table, for the run summary and the results PR."""
+    models = (results.get("models") or {}).values()
+    if not models:
+        return ""
+    lines = [
+        "| model | status | correct final actions | median time | est. cost per case "
+        "| answered by the fallback |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for m in models:
+        ms = m.get("median_ms")
+        cost = m.get("cost_usd_per_case")
+        lines.append(
+            f"| {m['agent_model']} | {m['status']} "
+            f"| {m['final_action_correct']} of {m['finished']} ({m['invoices']} run) "
+            f"| {'not measured' if ms is None else f'{ms / 1000:.1f} s'} "
+            f"| {'no list price' if cost is None else f'${cost:.5f}'} "
+            f"| {m.get('answered_by_other_model', 0)} |"
+        )
+    return "\n".join(lines)
 
 
 def update_model(
@@ -408,6 +432,8 @@ def _parser() -> argparse.ArgumentParser:
     um.add_argument("--report", type=Path, required=True)
     um.add_argument("--commit", required=True)
     um.add_argument("--run-date", default=None, help="ISO time of the run (default: now)")
+    md = sub.add_parser("models-table", help="print the model blocks as a Markdown table")
+    md.add_argument("--results", type=Path, required=True)
     cmp = sub.add_parser("compare", help="exit 1 when a layer is worse than the baseline")
     cmp.add_argument("--baseline", type=Path, required=True)
     cmp.add_argument("--current", type=Path, required=True)
@@ -444,6 +470,10 @@ def _run(args: argparse.Namespace) -> int:
         args.results.parent.mkdir(parents=True, exist_ok=True)
         args.results.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
         print(f"results: {what} written to {args.results}")
+        return 0
+
+    if args.command == "models-table":
+        print(models_markdown(_read(args.results) or {}))
         return 0
 
     current = _read(args.current)

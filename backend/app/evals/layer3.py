@@ -255,10 +255,12 @@ def run_layer3(
 ) -> Layer3Run:
     """Upload and process each case in turn; stops at the first invoice parked for quota."""
     primary = gateway.providers[0].name
+    try:
+        extract_model: str | None = gateway.model_for(primary, "extract")
+    except GatewayConfigError:  # reported per case (failed jobs), as before #73
+        extract_model = None
     run = Layer3Run(
-        provider=primary,
-        model=gateway.model_for(primary, "agent"),
-        extract_model=gateway.model_for(primary, "extract"),
+        provider=primary, model=gateway.model_for(primary, "agent"), extract_model=extract_model
     )
     agent = TriageAgent(engine, gateway, limits)
     # One attempt per invoice: a retry would wait out its backoff in a later pass.

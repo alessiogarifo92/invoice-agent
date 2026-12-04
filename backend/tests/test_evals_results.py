@@ -547,3 +547,68 @@ def test_cli_update_model(tmp_path: Path) -> None:
     assert json.loads(out.read_text())["models"]["gemini-x"]["run_date"] == DATE
     missing = ["update-model", "--results", str(out), "--report", str(tmp_path / "no.json")]
     assert results.main([*missing, "--commit", COMMIT]) == 2
+
+
+def test_the_median_time_rounds_half_up() -> None:
+    report = m_report(
+        m_case("INV-1", "approve", "approve", ms=1000), m_case("INV-2", "block", "block", ms=2001)
+    )
+    assert results.model_block(report, commit=COMMIT, run_date=DATE)["median_ms"] == 1501
+
+
+def test_an_incomplete_layer_run_keeps_the_models_too() -> None:
+    data = results.update_model(
+        None, m_report(m_case("INV-1", "approve", "approve")), commit=COMMIT, run_date=DATE
+    )
+    data = results.update(data, "layer3", L3, commit=COMMIT, run_date=DATE)
+    cut = results.update(data, "layer3", l3_report(status="quota_exhausted"), commit="x")
+    assert cut == data and "models" in cut
+
+
+def test_a_models_change_alone_is_a_change_but_carrying_them_over_is_not() -> None:
+    base = results.update(None, "layer1", L1, commit=COMMIT, run_date=DATE)
+    with_models = results.update_model(
+        base, m_report(m_case("INV-1", "approve", "approve")), commit=COMMIT, run_date=DATE
+    )
+    assert results.changed(base, with_models)
+    carried = results.update(with_models, "layer1", L1, commit="other", run_date="later")
+    assert not results.changed(with_models, carried)
+    slower = results.update_model(
+        with_models,
+        m_report(m_case("INV-1", "approve", "approve", ms=9000)),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    assert results.changed(with_models, slower)
+
+
+def test_the_models_table() -> None:
+    data = results.update_model(
+        None,
+        m_report(
+            m_case("INV-1", "approve", "approve", ms=1500, cost=0.00012),
+            m_case("INV-2", "block", "block", ms=2500, cost=0.00012, model="lite"),
+        ),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    data = results.update_model(
+        data,
+        m_report(m_case("INV-1", "approve", None), model="z", status="pipeline_errors"),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    table = results.models_markdown(data).splitlines()
+    assert table[2] == "| gemini-x | ok | 2 of 2 (2 run) | 2.0 s | $0.00012 | 1 |"
+    assert table[3] == "| z | pipeline_errors | 0 of 0 (1 run) | not measured | no list price | 0 |"
+    assert results.models_markdown({}) == ""
+
+
+def test_cli_models_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = tmp_path / "results.json"
+    data = results.update_model(
+        None, m_report(m_case("INV-1", "approve", "approve")), commit=COMMIT, run_date=DATE
+    )
+    _write(out, data)
+    assert results.main(["models-table", "--results", str(out)]) == 0
+    assert "| gemini-x | ok |" in capsys.readouterr().out

@@ -16,8 +16,9 @@ name: eval-layer3
 #   what it would open into the run summary.
 # - Model comparison (#73): on Sundays' nightly, and on a manual run whose `compare_models` is
 #   set, the other agent models run after the default one, one after another (at most
-#   MAX_MODELS in all, 15 invoices each, each its own free daily quota), without a same-provider
-#   fallback. Each model gets a block under `models` in evals/results.json (correct final
+#   MAX_MODELS in all, 15 invoices each, slower paced; a model already run is skipped), without
+#   a same-provider fallback, on a step with its own timeout that never fails the job. Every
+#   Gemini run extracts with flash-lite, so Sundays spend more of its quota. Each model gets a block under `models` in evals/results.json (correct final
 #   actions, median time, estimated paid-tier cost per case); a model block is never a
 #   regression. Groq runs only when the GROQ_API_KEY_CI secret is set.
 # A workflow of its own, so that adding a label never re-runs the rest of CI.
@@ -64,7 +65,7 @@ jobs:
       (github.event.action != 'labeled' || github.event.label.name == 'eval-l3') &&
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     # One run per branch and event at a time: a newer push cancels the older PR run's quota
     # spend; the nightly and a manual run on main never cancel each other.
     concurrency:
@@ -74,6 +75,7 @@ jobs:
       changed: ${{ steps.compare.outputs.changed }}
       worse: ${{ steps.compare.outputs.worse }}
       layer3_status: ${{ steps.compare.outputs.layer3_status }}
+      compared: ${{ steps.write.outputs.compared }}
     services:
       postgres:
         image: postgres:16
@@ -102,7 +104,6 @@ jobs:
       WEEKLY_MODELS: "gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-120b"
       # The default model counts as one: at most two more per run, so the free quotas hold.
       MAX_MODELS: "3"
-      GROQ_KEY: ${{ secrets.GROQ_API_KEY_CI }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -141,16 +142,24 @@ jobs:
           elif [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$(date -u +%u)" = "7" ]; then
             extra="$WEEKLY_MODELS"
           fi
-          echo "extra=$extra" >> "$GITHUB_OUTPUT"
+          # One line: a newline in a dispatch input would break the output file.
+          echo "extra=$(printf '%s' "$extra" | tr -d '\r\n')" >> "$GITHUB_OUTPUT"
       - name: Layer-3 eval on the other agent models
         if: steps.models.outputs.extra != ''
         working-directory: backend
+        # Each run is reported, never gated: a comparison model is not the one in production. Its
+        # own timeout, and a failure here never stops the default model's results from being
+        # written and compared below.
+        timeout-minutes: 40
+        continue-on-error: true
         env:
           EXTRA: ${{ steps.models.outputs.extra }}
-        # Each run is reported, never gated: a comparison model is not the one in production.
+          GROQ_KEY: ${{ secrets.GROQ_API_KEY_CI }}
         run: |
           mkdir -p ../evals/out/models
           count=1
+          default=$(jq -r '.agent_model // empty' ../evals/out/layer3-report.json 2>/dev/null || true)
+          seen=" $default "
           IFS=',' read -ra entries <<< "$EXTRA"
           for entry in "${entries[@]}"; do
             entry="${entry//[[:space:]]/}"
@@ -162,23 +171,28 @@ jobs:
               echo "::warning::skipped $entry: at most $MAX_MODELS models per run"; continue
             fi
             provider="${entry%%:*}" model="${entry#*:}"
+            if [[ "$seen" == *" $model "* ]]; then
+              echo "::notice::skipped $entry: already run in this workflow run"; continue
+            fi
             if [ "$provider" = "groq" ] && [ -z "$GROQ_KEY" ]; then
               echo "::notice::skipped $entry: no GROQ_API_KEY_CI secret"; continue
             fi
             count=$((count + 1))
+            seen+="$model "
             echo "::group::$entry"
             (
               export LLM_PROVIDER="$provider" "LLM_MODEL_AGENT_${provider^^}=$model"
               if [ "$provider" = "groq" ]; then export GROQ_API_KEY="$GROQ_KEY"; fi
-              uv run python -m app.evals.layer3 --seed-dir ../data/seed \
-                --report "../evals/out/models/layer3-${model//\//_}.json"
+              # A slower pace than the default run: without a fallback model, the per-minute
+              # limit is the likelier stop.
+              uv run python -m app.evals.layer3 --seed-dir ../data/seed --delay 10 \
+                --report "../evals/out/models/layer3-$count.json"
             ) || echo "::warning::$entry: the Layer-3 run did not pass (see its report)"
             echo "::endgroup::"
           done
       - name: Write evals/results.json
+        id: write
         working-directory: backend
-        env:
-          EXTRA: ${{ steps.models.outputs.extra }}
         run: |
           uv run python -m app.evals.results update --results ../evals/results.json \
             --layer 1 --report ../evals/out/layer1-report.json --commit "$GITHUB_SHA"
@@ -186,23 +200,21 @@ jobs:
             uv run python -m app.evals.results update --results ../evals/results.json \
               --layer 3 --report ../evals/out/layer3-report.json --commit "$GITHUB_SHA"
           fi
-          # Model blocks only when the comparison ran: a nightly's timing alone moves every day
-          # and would open a results PR each time.
-          if [ -n "$EXTRA" ]; then
+          # Model blocks only when another model actually ran: a nightly's timing alone moves
+          # every day and would open a results PR each time.
+          compared=false
+          if compgen -G "../evals/out/models/*.json" >/dev/null; then
+            compared=true
             for report in ../evals/out/layer3-report.json ../evals/out/models/*.json; do
               [ -f "$report" ] || continue
               uv run python -m app.evals.results update-model --results ../evals/results.json \
                 --report "$report" --commit "$GITHUB_SHA"
             done
-            {
-              echo "### Agent models compared"
-              echo "| model | status | correct | median time | est. cost per case |"
-              echo "| --- | --- | --- | --- | --- |"
-              jq -r '.models // {} | to_entries[] | .value |
-                "| \(.agent_model) | \(.status) | \(.final_action_correct)/\(.finished) of \(.invoices)" +
-                " | \(.median_ms // "-") ms | $\(.cost_usd_per_case // "-") |"' ../evals/results.json
-            } >> "$GITHUB_STEP_SUMMARY"
+            uv run python -m app.evals.results models-table --results ../evals/results.json \
+              > ../evals/out/models.md
+            { echo "### Agent models compared"; cat ../evals/out/models.md; } >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "compared=$compared" >> "$GITHUB_OUTPUT"
           cp ../evals/results.json ../evals/out/results.json
       - name: Compare with the committed results
         id: compare
@@ -236,6 +248,7 @@ jobs:
             evals/out/layer1-report.json
             evals/out/layer3-report.json
             evals/out/models/
+            evals/out/models.md
             evals/out/results.json
             evals/out/compare.txt
           if-no-files-found: warn
@@ -278,6 +291,24 @@ jobs:
         with:
           name: layer3-report
           path: evals/out
+      # Sunday's comparison lives only in the open results PR until someone merges it: a later
+      # night without one keeps it there, instead of closing the PR or force-pushing it away.
+      - name: Keep the model comparison of an open results PR
+        if: needs.eval-layer3.outputs.compared != 'true'
+        run: |
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:$BRANCH" \
+            --jq '.[0].number // empty')
+          [ -n "$open" ] || exit 0
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/evals/results.json?ref=$BRANCH" > pr-results.json || exit 0
+          pr_models=$(jq -c '.models // null' pr-results.json)
+          here=$(jq -c '.models // null' evals/out/results.json)
+          if [ "$pr_models" = "null" ] || [ "$pr_models" = "$here" ]; then exit 0; fi
+          jq --argjson m "$pr_models" '.models = $m' evals/out/results.json > merged.json
+          mv merged.json evals/out/results.json
+          echo "CHANGED=true" >> "$GITHUB_ENV"
+          echo "MODELS_KEPT=$open" >> "$GITHUB_ENV"
+          echo "Kept the model comparison of the open results PR #$open." >> "$GITHUB_STEP_SUMMARY"
       - name: Open an issue for a regression
         if: env.WORSE == 'true'
         run: |
@@ -319,6 +350,15 @@ jobs:
             echo '```'
             cat evals/out/compare.txt
             echo '```'
+            if [ -s evals/out/models.md ]; then
+              echo
+              echo "Agent models compared in this run:"
+              echo
+              cat evals/out/models.md
+            elif [ -n "${MODELS_KEPT:-}" ]; then
+              echo
+              echo "The model comparison is kept from the earlier run of this PR."
+            fi
             echo
             echo "Run: $RUN_URL"
           } > body.md

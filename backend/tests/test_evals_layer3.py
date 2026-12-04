@@ -7,17 +7,19 @@ The live run (`make eval-l3`, CI job eval-layer3) uses a real provider; this var
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from app.agent.tools import PROPOSE
 from app.evals import layer3
 from app.evals.layer1 import FAMILIES
+from app.evals.pricing import estimate_usd
 from app.llm.errors import QuotaExhausted
 from app.llm.gateway import GatewayConfigError, LLMGateway
 from app.llm.ledger import SqlLedger
@@ -232,6 +234,22 @@ def test_an_agent_that_approves_everything_never_gets_fraud_approved(
         assert case.input_tokens > 0 and case.llm_calls >= 1
         assert case.cost_usd is not None and case.cost_usd > 0
     assert sum(c.input_tokens for c in run.cases) == report["usage"]["input_tokens"]
+    # The cost prices each model's own tokens: extraction on flash-lite, the agent on 3.6-flash.
+    with app_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT i.filename, c.model, sum(c.input_tokens) AS i, sum(c.output_tokens) AS o "
+                "FROM llm_calls c JOIN invoices i ON i.id = c.invoice_id "
+                "GROUP BY i.filename, c.model"
+            )
+        ).all()
+    per_case: dict[str, dict[str, tuple[int, int]]] = {}
+    for r in rows:
+        per_case.setdefault(r.filename.removesuffix(".pdf"), {})[r.model] = (int(r.i), int(r.o))
+    flagged = run.cases[[c.agent_ran for c in run.cases].index(True)]
+    assert set(per_case[flagged.seed_id]) == {"gemini-3.5-flash-lite", "gemini-3.6-flash"}
+    for case in run.cases:
+        assert case.cost_usd == estimate_usd(per_case[case.seed_id], datetime.now(UTC).date())
 
 
 def test_each_case_is_timed_around_its_worker_pass(
