@@ -17,11 +17,19 @@ describe("formatMoney", () => {
 });
 
 describe("formatDateTime", () => {
-  it("is in UTC, so every viewer reads the same time", () => {
-    expect(formatDateTime("2026-11-17T10:42:00Z")).toBe("17 Nov 2026, 10:42 UTC");
+  it("is in the visitor's time zone, with no zone label", () => {
+    expect(formatDateTime("2026-11-17T10:42:00Z", "Europe/Rome")).toBe("17 Nov 2026, 11:42");
+    expect(formatDateTime("2026-11-17T10:42:00Z", "America/New_York")).toBe("17 Nov 2026, 05:42");
+    // Late UTC evening is already the next day further east.
+    expect(formatDateTime("2026-11-17T23:30:00Z", "Asia/Tokyo")).toBe("18 Nov 2026, 08:30");
   });
 
-  it("returns the input when it is not a date", () => {
+  it("follows a DST change (Europe/Rome, 29 March 2026)", () => {
+    expect(formatDateTime("2026-03-28T12:00:00Z", "Europe/Rome")).toBe("28 Mar 2026, 13:00");
+    expect(formatDateTime("2026-03-29T12:00:00Z", "Europe/Rome")).toBe("29 Mar 2026, 14:00");
+  });
+
+  it("leaves an unreadable value as it is", () => {
     expect(formatDateTime("soon")).toBe("soon");
   });
 });

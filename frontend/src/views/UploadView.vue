@@ -111,8 +111,8 @@ async function submit(): Promise<void> {
     </header>
 
     <section class="panel" aria-labelledby="samples-title" data-testid="samples">
-      <h2 id="samples-title">Try one of these</h2>
-      <p class="small muted">Synthetic invoices made for this demo. Download one, then upload it below.</p>
+      <h2 id="samples-title">1 · Try one of these</h2>
+      <p class="small muted">Synthetic invoices made for this demo. Download one, then upload it in step 3.</p>
       <ul class="samples">
         <li v-for="sample in SAMPLES" :key="sample.seed">
           <a class="sample" :href="sample.href" :download="`${sample.seed}.pdf`" data-testid="sample">
@@ -124,12 +124,12 @@ async function submit(): Promise<void> {
     </section>
 
     <section class="panel" aria-labelledby="token-title">
-      <h2 id="token-title">1 · Access</h2>
+      <h2 id="token-title">2 · Access</h2>
       <TokenField ref="tokenField" :purpose="ACCESS_RULE" />
     </section>
 
     <form class="panel" aria-labelledby="file-title" data-testid="upload-form" @submit.prevent="submit">
-      <h2 id="file-title">2 · The PDF</h2>
+      <h2 id="file-title">3 · The PDF</h2>
       <div class="field">
         <label class="field-label" :for="inputId">Invoice PDF</label>
         <p :id="`${inputId}-hint`" class="field-hint">

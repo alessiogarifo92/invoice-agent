@@ -15,7 +15,8 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: "off",
-    timezoneId: "UTC",
+    // Dates show in the visitor's zone (#61): a fixed, non-UTC zone proves it.
+    timezoneId: "Europe/Rome",
     locale: "en-GB",
   },
   projects: [

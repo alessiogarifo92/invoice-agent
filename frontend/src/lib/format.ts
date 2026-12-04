@@ -11,20 +11,23 @@ export function formatMoney(amount: string | null, currency: string | null): str
   return `${sign}${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${fraction}${suffix}`;
 }
 
-const DATE_TIME = new Intl.DateTimeFormat("en-GB", {
+const DATE_TIME: Intl.DateTimeFormatOptions = {
   day: "numeric",
   month: "short",
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
   hour12: false,
-  timeZone: "UTC",
-});
+};
 
-export function formatDateTime(iso: string): string {
+/**
+ * A timestamp in the visitor's own time zone (#61), e.g. "17 Nov 2026, 10:12". `timeZone` is
+ * for tests; the browser's zone otherwise, DST included. The ISO value stays in `<time datetime>`.
+ */
+export function formatDateTime(iso: string, timeZone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return `${DATE_TIME.format(date)} UTC`;
+  return new Intl.DateTimeFormat("en-GB", { ...DATE_TIME, timeZone }).format(date);
 }
 
 /** The next 00:00 UTC after `now`: when the demo's daily budget resets. */
