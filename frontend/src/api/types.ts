@@ -122,3 +122,68 @@ export interface Health {
   status: string;
   version: string;
 }
+
+// GET /invoices/{id}/trace (#70): how the agent reached the newest proposal. Summaries are
+// the backend's own words; nothing here is model or invoice text.
+export interface TraceRulesStep {
+  kind: "rules";
+  floor: Action;
+  flags: string[];
+}
+
+export interface TraceToolStep {
+  kind: "tool";
+  tool: string;
+  input: string;
+  result: string;
+  ref: string;
+  // null on runs recorded before the timings existed.
+  ms: number | null;
+  cited: boolean;
+}
+
+export interface TraceModelStep {
+  kind: "model";
+  purpose: string;
+  status: string;
+  input_tokens: number;
+  output_tokens: number;
+  ms: number | null;
+}
+
+export interface TraceRefusedStep {
+  kind: "refused";
+  ref: string;
+}
+
+export interface TraceDecisionStep {
+  kind: "decision";
+  rule_floor: Action;
+  proposed_action: Action | null;
+  agent_action: Action | null;
+  final_action: Action | null;
+  stop_reason: string | null;
+}
+
+export type TraceStep =
+  | TraceRulesStep
+  | TraceToolStep
+  | TraceModelStep
+  | TraceRefusedStep
+  | TraceDecisionStep;
+
+export interface Trace {
+  invoice_id: string;
+  proposal_id: string;
+  agent_ran: boolean;
+  skipped: string | null;
+  steps: TraceStep[];
+  totals: {
+    tool_calls: number;
+    max_tool_calls: number;
+    ms: number;
+    input_tokens: number;
+    output_tokens: number;
+    cost_usd: number | null;
+  };
+}

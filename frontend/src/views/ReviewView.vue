@@ -7,9 +7,10 @@ import { RouterLink, useRoute } from "vue-router";
 
 import { api } from "../api";
 import { ApiError, isUnreachable, userMessage } from "../api/client";
-import type { AuditVerify, Proposal } from "../api/types";
+import type { AuditVerify, Proposal, Trace } from "../api/types";
 import VerdictBand from "../components/VerdictBand.vue";
 import AgentReading from "../components/AgentReading.vue";
+import AgentTrace from "../components/AgentTrace.vue";
 import AuditChain from "../components/AuditChain.vue";
 import DecisionPanel from "../components/DecisionPanel.vue";
 import EvidenceList from "../components/EvidenceList.vue";
@@ -38,6 +39,9 @@ const proposalError = ref<unknown>(null);
 const audit = shallowRef<AuditVerify | null>(null);
 const auditFailed = ref(false);
 const drawerOpen = ref(false);
+// How the agent got here (#71): read after the proposal; absent until a run has one.
+const trace = shallowRef<Trace | null>(null);
+const traceFailed = ref(false);
 // While the PDF panel is docked beside the case, the case leaves it that much room (#38).
 const dockWidth = ref<number | null>(null);
 
@@ -47,9 +51,21 @@ async function loadProposal(proposalId: string): Promise<void> {
     const loaded = await api.getProposal(proposalId);
     proposal.value = loaded.proposal;
     etag.value = loaded.etag;
+    void loadTrace(loaded.proposal.invoice_id);
   } catch (err) {
     proposalError.value = err;
     if (isUnreachable(err)) health.reportUnreachable();
+  }
+}
+
+async function loadTrace(invoiceId: string): Promise<void> {
+  trace.value = null;
+  traceFailed.value = false;
+  try {
+    trace.value = await api.getTrace(invoiceId);
+  } catch (err) {
+    // 409: no finished run to show yet; the section simply stays hidden.
+    traceFailed.value = !(err instanceof ApiError && err.kind === "conflict");
   }
 }
 
@@ -65,6 +81,8 @@ async function loadAudit(): Promise<void> {
 function reloadCase(): void {
   proposal.value = null;
   etag.value = null;
+  trace.value = null;
+  traceFailed.value = false;
   invoicePoll.refresh();
   void loadAudit();
 }
@@ -274,6 +292,20 @@ const liveStatus = computed(() => {
         <section class="section" aria-labelledby="agent-title">
           <h2 id="agent-title">The agent's reading</h2>
           <AgentReading :rationale="proposal.rationale" :evidence="proposal.evidence" />
+        </section>
+
+        <section
+          v-if="trace?.agent_ran || traceFailed"
+          class="section"
+          aria-labelledby="trace-title"
+          data-testid="trace-section"
+        >
+          <h2 id="trace-title">How the agent got here</h2>
+          <AgentTrace v-if="trace" :trace="trace" />
+          <p v-else class="muted" data-testid="trace-error">
+            The agent's steps could not be loaded. The proposal above is unaffected.
+            <button type="button" class="btn btn-quiet" @click="loadTrace(proposal.invoice_id)">Try again</button>
+          </p>
         </section>
 
         <section ref="decisionSection" class="section" aria-labelledby="decision-title">

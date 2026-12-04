@@ -5,6 +5,7 @@ import {
   API,
   CARDS,
   PROPOSALS,
+  TRACES,
   XSS,
   etagOf,
   json,
@@ -463,4 +464,91 @@ test("header carries the chain mark and keeps its name", async ({ page }, testIn
   // One row on desktop and phone: the mark does not push the nav onto a third line.
   expect(box!.height).toBeLessThanOrEqual(testInfo.project.name === "phone" ? 110 : 70);
   await header.screenshot({ path: `e2e/screenshots/${testInfo.project.name}-header.png` });
+});
+
+// "How the agent got here" (#71, DESIGN.md "Case steps").
+test("shows how the agent got here, one detail open at a time", async ({ page }, testInfo) => {
+  const problems = watchConsole(page);
+  await mockApi(page);
+  await page.goto(IBAN_CASE);
+  const section = page.getByTestId("trace-section");
+  await expect(section.getByRole("heading", { level: 2 })).toHaveText("How the agent got here");
+  await expect(section.getByTestId("trace-chip")).toHaveText(["4 of 8 tool calls", "4.0 s", "3,530 tokens", "$0.00"]);
+  const steps = section.locator("li[data-testid^='trace-step-']");
+  await expect(steps).toHaveCount(7);
+  await expect(steps.first()).toContainText("Rules set the floor at Clarify");
+  await expect(section.getByTestId("trace-step-tool").first()).toContainText("get_vendor · 210 ms · ev-7f3a-1");
+  await expect(steps.last()).toContainText("Proposed Block");
+  // The first step and the decision carry their action colours.
+  await expect(steps.first().locator(".step-number")).toHaveCSS("background-color", "rgb(251, 235, 217)");
+  await expect(steps.last().locator(".step-number")).toHaveCSS("background-color", "rgb(251, 228, 225)");
+  await expect(section.getByTestId("trace-step-refused")).toHaveCount(0);
+
+  const toggles = section.getByTestId("trace-detail-toggle");
+  const details = section.getByTestId("trace-detail");
+  await expect(details.first()).toBeHidden();
+  await toggles.first().click();
+  await expect(toggles.first()).toHaveAttribute("aria-expanded", "true");
+  await expect(details.first()).toBeVisible();
+  await expect(details.first()).toContainText("yes, by the proposal");
+  await toggles.nth(2).click();
+  await expect(details.first()).toBeHidden();
+  await expect(details.nth(2)).toContainText("no, looked at only");
+
+  await expectTouchTargets(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await section.scrollIntoViewIfNeeded();
+  await section.screenshot({ path: `e2e/screenshots/${testInfo.project.name}-trace.png` });
+  expect(problems).toEqual([]);
+});
+
+test("a forged reference shows as a Refused step", async ({ page }, testInfo) => {
+  await mockApi(page);
+  await page.goto(`/invoices/${uuid(33)}`);
+  const refused = page.getByTestId("trace-step-refused");
+  await expect(refused).toContainText("Refused · A reference it never looked up");
+  await expect(refused).toContainText("ev-0001-9");
+  await expect(refused.locator(".step-number")).toHaveCSS("color", "rgb(180, 35, 24)");
+  await expect(page.getByTestId("trace-section").locator("li").last()).toContainText("Its proposal was set aside");
+  await page.getByTestId("trace-section").scrollIntoViewIfNeeded();
+  await page.getByTestId("trace-section").screenshot({ path: `e2e/screenshots/${testInfo.project.name}-trace-refused.png` });
+});
+
+test("a case the agent never ran on has no trace section", async ({ page }) => {
+  await mockApi(page, {
+    trace: (route) =>
+      json(route, 200, { ...TRACES[37], agent_ran: false, skipped: "no_flags", steps: TRACES[37].steps.slice(0, 1) }),
+  });
+  await page.goto(IBAN_CASE);
+  await expect(page.getByTestId("verdict")).toBeVisible();
+  await expect(page.getByTestId("audit-ok")).toBeVisible();
+  await expect(page.getByTestId("trace-section")).toHaveCount(0);
+});
+
+test("an old run without lookup times says so", async ({ page }) => {
+  const old = {
+    ...TRACES[37],
+    steps: TRACES[37].steps.map((s) => (s.kind === "tool" ? { ...s, ms: null } : s)),
+    totals: { ...TRACES[37].totals, ms: 3220 },
+  };
+  await mockApi(page, { trace: (route) => json(route, 200, old) });
+  await page.goto(IBAN_CASE);
+  await expect(page.getByTestId("trace-untimed")).toBeVisible();
+  await expect(page.getByTestId("trace-chip").nth(1)).toHaveText("3.2 s recorded");
+  await expect(page.getByTestId("trace-step-tool").first()).toContainText("time not recorded");
+});
+
+test("a failed trace read leaves the case usable and offers a retry", async ({ page }) => {
+  let calls = 0;
+  await mockApi(page, {
+    trace: (route) => {
+      calls += 1;
+      return calls === 1 ? json(route, 500, { code: "internal", message: "x" }) : json(route, 200, TRACES[37]);
+    },
+  });
+  await page.goto(IBAN_CASE);
+  await expect(page.getByTestId("trace-error")).toBeVisible();
+  await expect(page.getByTestId("gate-line")).toBeVisible();
+  await page.getByTestId("trace-error").getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("agent-trace")).toBeVisible();
 });
