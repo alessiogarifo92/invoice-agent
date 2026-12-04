@@ -1,9 +1,9 @@
 """Layer-3 eval: the full pipeline on the seed's flagged cases, with a live LLM.
 
 Phase 3, "Evals": extraction, rules, the triage agent and the policy gate, exactly as the
-worker runs them. On demand only, never nightly (it spends free-tier quota): `make eval-l3`,
-or the CI job eval-layer3 on a PR labelled `eval-l3` or a manual dispatch. Usage (from
-backend/):
+worker runs them. Nightly in CI (#72: one run a day on the CI key's free tier, written into
+evals/results.json), and on demand: `make eval-l3`, or the CI job eval-layer3 on a PR
+labelled `eval-l3` or a manual dispatch. Usage (from backend/):
 
     EVAL_ADMIN_DATABASE_URL=postgresql://user@host:5432/postgres \\
         uv run python -m app.evals.layer3 --seed-dir ../data/seed \\

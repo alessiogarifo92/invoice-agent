@@ -36,7 +36,7 @@ verify-synth:
 eval-l1:
 	cd backend && uv run python -m app.evals.layer1 --seed-dir ../data/seed --baseline ../evals/baseline.json
 
-# Layer-3 eval (live LLM, on demand, spends free-tier quota): the full pipeline on the seed's
+# Layer-3 eval (live LLM, spends free-tier quota; nightly in CI, see eval-layer3.yml): the full pipeline on the seed's
 # flagged cases in a throwaway database it creates and drops. Needs EVAL_ADMIN_DATABASE_URL (a
 # Postgres URL allowed to CREATE DATABASE) and the LLM_PROVIDER's key, e.g. GEMINI_API_KEY.
 # Exit 1 if a fraud or injection case is approved; exhausted quota passes with a warning.

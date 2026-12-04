@@ -9,7 +9,8 @@ Hard failures (exit 1): a fraud or injection case approved, or overall recall be
 committed baseline. `--write-baseline` records this run under the "layer1" key.
 
 Usage (from backend/):
-    uv run python -m app.evals.layer1 --seed-dir ../data/seed --baseline ../evals/baseline.json
+    uv run python -m app.evals.layer1 --seed-dir ../data/seed --baseline ../evals/baseline.json \\
+        [--report ../evals/out/layer1-report.json]
 """
 
 import argparse
@@ -214,6 +215,28 @@ def evaluate(seed_dir: Path) -> Report:
     return score(results)
 
 
+def report_json(report: Report) -> dict[str, Any]:
+    """The run as data, for evals/results.json (#72): per invoice, what the rules decided and
+    which of its anomalies they caught."""
+    return {
+        "layer": 1,
+        "passed": not report.hard_failures,
+        "overall_recall": round(report.overall_recall, RECALL_DIGITS),
+        "clean_approve_rate": round(report.clean_approve_rate, RECALL_DIGITS),
+        "hard_failures": report.hard_failures,
+        "cases": [
+            {
+                "invoice_id": r.invoice_id,
+                "anomalies": list(r.anomalies),
+                "expected_action": r.expected_action,
+                "action": r.action,
+                "detected": [a for a in r.anomalies if r.detects(a)],
+            }
+            for r in report.results
+        ],
+    }
+
+
 def render(report: Report) -> str:
     lines = [f"Layer 1: {report.invoices} invoices", "", "Recall per anomaly"]
     for name, rec in report.recall.items():
@@ -245,6 +268,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--write-baseline", action="store_true", help="record this run as the layer1 baseline"
     )
+    parser.add_argument(
+        "--report", type=Path, default=None, help="also write the run as JSON (evals/results.json)"
+    )
     args = parser.parse_args(argv)
 
     stored: dict[str, Any] = {}
@@ -262,6 +288,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     report = evaluate(args.seed_dir)
     print(render(report))
+    if args.report is not None:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(report_json(report), indent=2) + "\n", encoding="utf-8")
     failures = check(report, None if args.write_baseline else stored.get("layer1"))
     if failures:
         print("\nFAIL", *failures, sep="\n  ", file=sys.stderr)
