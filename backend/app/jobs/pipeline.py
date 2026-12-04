@@ -17,6 +17,7 @@ abandons the job, Stopping hands it back, anything else is retried or fails the 
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -192,11 +193,24 @@ def _rules(run: _Run) -> str:
     return "agent"
 
 
-def _agent_output(decision: AgentDecision | None, skipped: str | None) -> dict[str, Any]:
-    """The agent stage's stored output: the decision and every tool result it may cite."""
+def _agent_output(
+    decision: AgentDecision | None,
+    skipped: str | None,
+    window: tuple[str, str] | None = None,
+    max_tool_calls: int | None = None,
+) -> dict[str, Any]:
+    """The agent stage's stored output: the decision and every tool result it may cite.
+
+    `window` is when this stage's agent call started and ended (worker clock, ISO 8601):
+    the trace (#70) reads the agent's llm_calls rows within it. `max_tool_calls` is the
+    limit the agent ran under, None for an agent that does not expose one."""
     if decision is None:
         return {"action": None, "skipped": skipped}
+    started_at, finished_at = window if window is not None else (None, None)
     return {
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "max_tool_calls": max_tool_calls,
         "action": decision.action,
         "rationale": decision.rationale,
         "evidence_refs": list(decision.evidence_refs),
@@ -250,10 +264,12 @@ def _agent(run: _Run) -> str:
     rules = run.outputs["rules"]
     flag_codes = tuple([*run.outputs["extract"]["flags"], *rules["flags"]])
     decision: AgentDecision | None = None
+    window: tuple[str, str] | None = None
     # Phase 3: the agent runs only on a flagged invoice.
     skipped = "no_flags"
     if flag_codes:
         # The tool loop's LLM calls; QuotaUnavailable propagates from here.
+        started_at = datetime.now(UTC).isoformat()
         decision = run.agent(
             AgentRequest(
                 invoice_id=run.invoice_id,
@@ -265,7 +281,14 @@ def _agent(run: _Run) -> str:
             )
         )
         skipped = "no_decision"
-    output = _agent_output(decision, None if decision is not None else skipped)
+        window = (started_at, datetime.now(UTC).isoformat())
+    limits = getattr(run.agent, "limits", None)
+    output = _agent_output(
+        decision,
+        None if decision is not None else skipped,
+        window,
+        getattr(limits, "max_tool_calls", None),
+    )
     with run.engine.begin() as conn:
         queue.lock_owned(conn, run.job.id, run.owner)
         if decision is None:

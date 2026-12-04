@@ -9,14 +9,22 @@ in jobs.stage_outputs, the run's agent rows of llm_calls) into steps for the rev
 4. the decision: the agent's action, the stop reason and the final action.
 
 What never leaves this module: the model and provider names (DESIGN.md: no model names in
-the UI), the prompt, the invoice text, the agent's prose and the raw tool outputs. Tool
-inputs and results are summarised in our own words from the structured outputs; the only
-model-written text is the clause search query, bounded and stripped like all agent text.
+the UI), the prompt, the invoice text, the agent's prose, the raw tool outputs and anything
+else the model wrote (the clause search query; a refused reference that is not in our own
+`ev-<tag>-<n>` format is replaced by a fixed placeholder). Tool inputs and results are
+summarised in our own words from the structured outputs.
 
-Runs recorded before #70 have no tool timings: their tool steps carry `ms: None` and sit
-after the first model call, in the order the tools returned them.
+Model calls are the run's agent llm_calls rows within the agent stage's own window
+(`started_at`/`finished_at` in its output, worker clock), so an earlier job's or attempt's
+loop never shows up next to this one's tools. A model call of a loop the gateway abandoned
+for a fallback model inside that window does show: it was made and counted.
+
+Runs recorded before #70 have no tool timings or stage window: their tool steps carry
+`ms: None` and sit after the first model call, and their model calls are the agent rows
+within the processing run's window (best effort).
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,13 +34,14 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
-from app.agent.text import plain_text
 from app.llm.types import Limits
 
 AGENT_PURPOSE = "agent"
 # Providers whose agent calls run on a free tier (phase 2): their calls cost $0.
 FREE_PROVIDERS = frozenset({"gemini", "groq"})
-QUERY_SHOWN_MAX = 80
+# The refs our tools issue (app.agent.tools): anything else a proposal cited is model text.
+ISSUED_REF = re.compile(r"ev-[0-9a-z]{1,16}-[0-9]{1,6}")
+UNKNOWN_REF = "(a reference in an unknown format)"
 
 
 class RulesStep(BaseModel):
@@ -120,6 +129,8 @@ _INPUTS = {
     "get_purchase_order": "The purchase order printed on the invoice",
     "find_similar_invoices": "Earlier invoices of the same vendor",
     "check_vat": "The invoice's VAT rate and totals",
+    # The search words are the model's (it read the invoice): never shown.
+    "search_contract_clauses": "The contract clauses of the invoice's vendor",
 }
 
 _IBAN_STATUS = {
@@ -134,11 +145,13 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def tool_input(tool: str, arguments: Mapping[str, Any]) -> str:
-    if tool == "search_contract_clauses":
-        query = plain_text(" ".join(str(arguments.get("query") or "").split()), QUERY_SHOWN_MAX)
-        return f"Contract clauses matching “{query}”" if query else "Contract clauses"
+def tool_input(tool: str) -> str:
     return _INPUTS.get(tool, "The invoice under review")
+
+
+def refused_ref(ref: Any) -> str:
+    """A refused ref as shown: ours verbatim, anything else (model text) as a placeholder."""
+    return ref if isinstance(ref, str) and ISSUED_REF.fullmatch(ref) else UNKNOWN_REF
 
 
 def _vendor_result(out: Mapping[str, Any]) -> str:
@@ -215,9 +228,11 @@ def _parse_time(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
+    # A naive time cannot be compared with the ledger's aware ones: treat it as missing.
+    return parsed if parsed.tzinfo is not None else None
 
 
 def _ordered(
@@ -248,7 +263,14 @@ def build_trace(
 ) -> Trace:
     """The trace of one run from its stored stage outputs and its agent llm_calls rows."""
     agent = agent or {}
-    limit = max_tool_calls if max_tool_calls is not None else Limits().max_tool_calls
+    stored_limit = agent.get("max_tool_calls")
+    limit = (
+        max_tool_calls
+        if max_tool_calls is not None
+        else stored_limit
+        if isinstance(stored_limit, int)
+        else Limits().max_tool_calls
+    )
     floor = str(rules.get("rule_floor"))
     steps: list[Step] = [RulesStep(floor=floor, flags=[str(c) for c in rules.get("flags") or []])]
     agent_ran = agent.get("action") is not None or bool(agent.get("stop_reason"))
@@ -263,7 +285,7 @@ def build_trace(
                 _parse_time(entry.get("started_at")),
                 ToolStep(
                     tool=tool,
-                    input=tool_input(tool, entry.get("arguments") or {}),
+                    input=tool_input(tool),
                     result=tool_result(tool, entry.get("output") or {}),
                     ref=str(entry.get("ref")),
                     ms=ms if isinstance(ms, int) else None,
@@ -286,7 +308,7 @@ def build_trace(
         for c in agent_calls
     ]
     steps += _ordered(tools, models)
-    steps += [RefusedStep(ref=str(ref)) for ref in agent.get("forged_refs") or []]
+    steps += [RefusedStep(ref=refused_ref(ref)) for ref in agent.get("forged_refs") or []]
     steps.append(
         DecisionStep(
             rule_floor=floor,
@@ -321,11 +343,29 @@ def build_trace(
 
 
 class TraceNotReady(Exception):
-    """The invoice exists but its newest run has not finished the agent stage yet."""
+    """The invoice exists but no run of its newest proposal has finished yet."""
+
+
+_CALLS = (
+    "SELECT purpose, provider, status, input_tokens, output_tokens, latency_ms, created_at "
+    "FROM llm_calls WHERE invoice_id = :invoice_id AND purpose = :purpose AND {window} "
+    "ORDER BY created_at, id"
+)
+# The agent stage's own window (#70 onwards), on the worker clock like created_at.
+_STAGE_WINDOW = (
+    "created_at >= CAST(:since AS timestamptz) AND created_at <= CAST(:until AS timestamptz)"
+)
+# Runs before #70: the processing run's window (best effort; it spans every job of the run).
+_RUN_WINDOW = (
+    "created_at >= (SELECT started_at FROM processing_runs WHERE id = :run_id) "
+    "AND created_at <= COALESCE((SELECT finished_at FROM processing_runs WHERE id = :run_id), "
+    "now())"
+)
 
 
 def load_trace(conn: Connection, invoice_id: UUID) -> Trace | None:
-    """The trace of the invoice's newest proposal; None for an unknown invoice."""
+    """The trace of the invoice's newest proposal, from the newest job that finished it;
+    None for an unknown invoice."""
     with conn.begin():
         exists = conn.execute(
             text("SELECT 1 FROM invoices WHERE id = :id"), {"id": invoice_id}
@@ -341,30 +381,28 @@ def load_trace(conn: Connection, invoice_id: UUID) -> Trace | None:
         ).one_or_none()
         if proposal is None:
             raise TraceNotReady
+        # Only a job past the policy gate: before it, final_action still holds the floor.
         outputs: dict[str, Any] | None = conn.execute(
             text(
                 "SELECT stage_outputs FROM jobs WHERE invoice_id = :invoice_id "
                 "AND stage_outputs -> 'rules' ->> 'proposal_id' = :proposal_id "
+                "AND stage_outputs -> 'agent' IS NOT NULL "
+                "AND stage_outputs -> 'propose' IS NOT NULL "
                 "ORDER BY created_at DESC, id DESC LIMIT 1"
             ),
             {"invoice_id": invoice_id, "proposal_id": str(proposal.id)},
         ).scalar_one_or_none()
-        if not outputs or "agent" not in outputs or "rules" not in outputs:
+        if not outputs:
             raise TraceNotReady
-        # The run's window scopes the invoice's agent calls to this run (a reprocess
-        # starts a new run): from its start to its end, or to now while unfinished.
-        rows = conn.execute(
-            text(
-                "SELECT c.purpose, c.provider, c.status, c.input_tokens, c.output_tokens, "
-                "c.latency_ms, c.created_at FROM llm_calls c "
-                "JOIN processing_runs r ON r.id = :run_id "
-                "WHERE c.invoice_id = :invoice_id AND c.purpose = :purpose "
-                "AND c.created_at >= r.started_at "
-                "AND (r.finished_at IS NULL OR c.created_at <= r.finished_at) "
-                "ORDER BY c.created_at, c.id"
-            ),
-            {"run_id": proposal.run_id, "invoice_id": invoice_id, "purpose": AGENT_PURPOSE},
-        ).all()
+        agent = outputs["agent"]
+        params: dict[str, Any] = {"invoice_id": invoice_id, "purpose": AGENT_PURPOSE}
+        if agent.get("started_at") and agent.get("finished_at"):
+            window = _STAGE_WINDOW
+            params |= {"since": agent["started_at"], "until": agent["finished_at"]}
+        else:
+            window = _RUN_WINDOW
+            params["run_id"] = proposal.run_id
+        rows = conn.execute(text(_CALLS.format(window=window)), params).all()
     calls = [
         ModelCall(
             purpose=r.purpose,
@@ -378,10 +416,5 @@ def load_trace(conn: Connection, invoice_id: UUID) -> Trace | None:
         for r in rows
     ]
     return build_trace(
-        invoice_id,
-        proposal.id,
-        outputs["rules"],
-        outputs["agent"],
-        proposal.final_action,
-        calls,
+        invoice_id, proposal.id, outputs["rules"], agent, proposal.final_action, calls
     )

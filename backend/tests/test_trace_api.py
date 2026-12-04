@@ -9,10 +9,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from app.agent import AgentDecision, AgentRequest
 from app.agent.tools import Evidence
+from app.jobs import queue
 from app.jobs.worker import Worker
 from app.llm.ledger import LLMCall, SqlLedger
 from tests.api_support import api_client
@@ -48,8 +49,10 @@ def _agent_call(engine: Engine, invoice_id: UUID, created_at: datetime) -> None:
     )
 
 
-def _process(engine: Engine, seed_id: str, decision: AgentDecision | None) -> UUID:
-    invoice_id = upload_seed(engine, seed_id)
+def _process(
+    engine: Engine, seed_id: str, decision: AgentDecision | None, invoice_id: UUID | None = None
+) -> UUID:
+    invoice_id = invoice_id or upload_seed(engine, seed_id)
 
     def agent(request: AgentRequest) -> AgentDecision | None:
         if decision is not None:
@@ -166,3 +169,56 @@ def test_an_unknown_invoice_is_404(test_db: ScratchDatabase, client: TestClient)
     response = client.get(f"/invoices/{uuid4()}/trace")
     assert response.status_code == 404, response.text
     assert response.json()["code"] == "not_found"
+
+
+def _decision(ref: str) -> AgentDecision:
+    return AgentDecision(
+        action="block",
+        rationale="r",
+        evidence_refs=(ref,),
+        proposed_action="block",
+        evidence=(
+            Evidence(ref, "get_vendor", ("V-TEST",), VENDOR, {}, datetime.now(UTC).isoformat(), 5),
+        ),
+        tool_calls=("get_vendor", "propose_payment"),
+    )
+
+
+def test_a_second_job_shows_only_its_own_agent_loop(
+    seeded: ScratchDatabase, app_engine: Engine, client: TestClient
+) -> None:
+    invoice_id = _process(app_engine, IBAN_SWAP, _decision("ev-aaaa-1"))
+    with app_engine.begin() as conn:
+        assert queue.enqueue(conn, invoice_id) is not None
+    _process(app_engine, IBAN_SWAP, _decision("ev-bbbb-1"), invoice_id)
+    assert scalar(app_engine, "SELECT count(*) FROM llm_calls WHERE purpose = 'agent'") == 2
+    stored = scalar(
+        app_engine,
+        "SELECT stage_outputs -> 'agent' FROM jobs WHERE invoice_id = :id "
+        "ORDER BY created_at DESC LIMIT 1",
+        id=invoice_id,
+    )
+    assert stored["started_at"] < stored["finished_at"]
+    # The scripted agent exposes no limits: the trace falls back to the default.
+    assert stored["max_tool_calls"] is None
+
+    body = client.get(f"/invoices/{invoice_id}/trace").json()
+    assert [s["kind"] for s in body["steps"]] == ["rules", "tool", "model", "decision"]
+    assert body["steps"][1]["ref"] == "ev-bbbb-1"
+    assert body["totals"]["input_tokens"] == 1200
+
+
+def test_a_run_not_past_the_policy_gate_is_not_ready(
+    seeded: ScratchDatabase, app_engine: Engine, client: TestClient
+) -> None:
+    invoice_id = _process(app_engine, IBAN_SWAP, _decision("ev-aaaa-1"))
+    # As if the worker stopped right after the agent stage: the job waits at "propose".
+    with app_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE jobs SET stage_outputs = stage_outputs - 'propose' WHERE invoice_id = :id"
+            ),
+            {"id": invoice_id},
+        )
+    response = client.get(f"/invoices/{invoice_id}/trace")
+    assert response.status_code == 409, response.text
