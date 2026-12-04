@@ -18,10 +18,11 @@
 """
 
 import secrets
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -71,12 +72,20 @@ class InvoiceScope:
 
 @dataclass(frozen=True)
 class Evidence:
-    """One successful tool result: its ref, the record ids it cites, and what it returned."""
+    """One successful tool result: its ref, the record ids it cites, and what it returned.
+
+    `arguments` are the validated arguments (only the clause search has any), `started_at`
+    when the handler started (UTC, ISO 8601) and `ms` how long it took: both None on results
+    recorded before #70, which the trace shows without timings.
+    """
 
     ref: str
     tool: str
     records: tuple[str, ...]
     output: dict[str, Any] = field(repr=False)
+    arguments: dict[str, Any] = field(default_factory=dict)
+    started_at: str | None = None
+    ms: int | None = None
 
 
 @contextmanager
@@ -421,12 +430,16 @@ class InvoiceTools:
 
         def handler(arguments: dict[str, Any]) -> dict[str, Any]:
             args = _validate(schema, arguments)
+            started_at = datetime.now(UTC).isoformat()
+            start = time.perf_counter()
             with read_only(self._engine) as conn:
                 output, records = lookup(conn, self.scope, args)
+            ms = int((time.perf_counter() - start) * 1000)
             self._issued += 1
             ref = f"ev-{self._tag}-{self._issued}"
             output = _json(output)
-            self.evidence.append(Evidence(ref, name, records, output))
+            evidence = Evidence(ref, name, records, output, args.model_dump(), started_at, ms)
+            self.evidence.append(evidence)
             return {"evidence_ref": ref, **output}
 
         return handler

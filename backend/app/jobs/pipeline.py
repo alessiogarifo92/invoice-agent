@@ -208,7 +208,15 @@ def _agent_output(decision: AgentDecision | None, skipped: str | None) -> dict[s
         "forged_refs": list(decision.forged_refs),
         "tool_calls": list(decision.tool_calls),
         "evidence": [
-            {"ref": e.ref, "tool": e.tool, "records": list(e.records), "output": e.output}
+            {
+                "ref": e.ref,
+                "tool": e.tool,
+                "records": list(e.records),
+                "output": e.output,
+                "arguments": e.arguments,
+                "started_at": e.started_at,
+                "ms": e.ms,
+            }
             for e in decision.evidence
         ],
         "skipped": None,
