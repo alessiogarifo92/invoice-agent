@@ -22,7 +22,7 @@ Each invoice is a *case*, read top to bottom like a short report: what was propo
 Action colours are never the only signal: every badge also carries its word (Block / Clarify / Approve).
 
 ## Type
-- Display / headings: **Space Grotesk** 600 — 40/1.1 (page title, verdict headline), 22 (section), 17–20 (case title).
+- Display / headings: **Space Grotesk** 600 — 44/1.08 (verdict headline, 34 on phones), 40/1.1 (page title), 22 (section), 17–20 (case title).
 - Body: **Public Sans** 400/500/600 — 16/1.55; small 14–15.
 - Data (IDs, IBANs, amounts, hashes, timestamps): **JetBrains Mono** 400/500 — 13–14.
 - All three are SIL OFL 1.1 (Google Fonts), free for this use.
@@ -38,6 +38,8 @@ Action colours are never the only signal: every badge also carries its word (Blo
 2. **Evidence pair**: "On the invoice" (on `block-bg`) next to "In our vendor record" (on `tint`), plus the quoted suspicious text with its rule ID.
 3. **Gate line**: `Rule checks: X → Agent: Y → Proposed: max(X, Y)`, with the sentence "The agent can raise the action but never lower it below what the rules require."
 4. **Audit chain**: vertical timeline of stamps (actor · event · time · `#hash ← #prev`), the pending reviewer step greyed until decided.
+5. **Verdict band** (#67, variant A "Action band"; canvas https://claude.ai/artifact/GCrUB6jbuzXXsTvJ9Jq2Sk): the top of a case sits on the action's background (`block-bg` / `clarify-bg` / `approve-bg`), radius 12, 6px left rule in the action colour, padding 24 (16 on phones). Eyebrow: action icon + "Proposed action · Block" (· status once closed), Public Sans 600 14 caps +0.08em in the action colour (`clarify-text` for Clarify). Headline Space Grotesk 600 44/1.08 (34 on phones), meaning sentence in ink. Contrast of every band text pair is unit-tested on the real tokens.
+6. **Chain mark** (#67, variant B): three 10px nodes joined by lines, read → check → decide, 2px `accent` stroke, the last one filled (the human decision), before the wordmark on every screen size; decorative (`aria-hidden`). The favicon (`public/favicon.svg`) is the same chain.
 
 ## Motion
 | Token | Value | Applies to |
@@ -48,7 +50,7 @@ Action colours are never the only signal: every badge also carries its word (Blo
 | `ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | everything entering or changing |
 | `ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | drawer slide only (never while resizing: the width follows the pointer with no transition) |
 
-Never animated: the inbox list on load, the verdict headline, amounts, the waking/budget banners. Nothing scales from 0. `prefers-reduced-motion`: durations drop to 0 except colour changes.
+The verdict band's tint fades in from `ground` over `dur-move` (180ms, `ease-out`; 0 with reduced motion). Never animated: the inbox list on load, the verdict headline, amounts, the waking/budget banners. Nothing scales from 0. `prefers-reduced-motion`: durations drop to 0 except colour changes.
 
 ## States that every screen must show
 - Server waking up (Render free tier, ~30 s): status banner, content stays readable.

@@ -424,3 +424,43 @@ test("on a phone the gate line stacks, one step per row", async ({ page }, testI
   await page.getByTestId("gate-line").scrollIntoViewIfNeeded();
   await shot(page, testInfo, "review-gate-stacked");
 });
+
+// Verdict A "Action band" (#67): the band takes the action's colours, the word is always there.
+for (const [action, headline, bg, rule] of [
+  ["block", "Block this payment", "rgb(251, 228, 225)", "rgb(180, 35, 24)"],
+  ["clarify", "Ask the vendor before paying", "rgb(251, 235, 217)", "rgb(154, 77, 0)"],
+  ["approve", "Ready to approve", "rgb(231, 236, 251)", "rgb(36, 80, 200)"],
+] as const) {
+  test(`verdict band for ${action}`, async ({ page }, testInfo) => {
+    const problems = watchConsole(page);
+    const proposal = { ...PROPOSALS[37], final_action: action, agent_action: action };
+    await mockApi(page, { proposal: (route) => json(route, 200, proposal, { ETag: etagOf(proposal) }) });
+    await page.goto(IBAN_CASE);
+    const band = page.getByTestId("verdict-band");
+    await expect(band.getByRole("heading", { level: 1 })).toHaveText(headline);
+    await expect(band.getByTestId("verdict-eyebrow")).toContainText(/Proposed action · \w+/i);
+    await expect(band).toHaveCSS("background-color", bg);
+    await expect(band).toHaveCSS("border-left-color", rule);
+    // Nothing overflows sideways on a phone.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await shot(page, testInfo, `verdict-${action}`, false);
+    expect(problems).toEqual([]);
+  });
+}
+
+test("header carries the chain mark and keeps its name", async ({ page }, testInfo) => {
+  await mockApi(page);
+  await page.goto(IBAN_CASE);
+  const home = page.getByRole("link", { name: "invoice-agent", exact: true });
+  await expect(home).toBeVisible();
+  await expect(home.getByTestId("chain-mark")).toBeVisible();
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/favicon.svg");
+  const favicon = await page.request.get("/favicon.svg");
+  expect(favicon.status()).toBe(200);
+  expect(await favicon.text()).toContain("<svg");
+  const header = page.locator(".site-header");
+  const box = await header.boundingBox();
+  // One row on desktop and phone: the mark does not push the nav onto a third line.
+  expect(box!.height).toBeLessThanOrEqual(testInfo.project.name === "phone" ? 110 : 70);
+  await header.screenshot({ path: `e2e/screenshots/${testInfo.project.name}-header.png` });
+});
