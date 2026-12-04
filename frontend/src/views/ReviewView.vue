@@ -7,8 +7,8 @@ import { RouterLink, useRoute } from "vue-router";
 
 import { api } from "../api";
 import { ApiError, isUnreachable, userMessage } from "../api/client";
-import type { Action, AuditVerify, Proposal } from "../api/types";
-import ActionPill from "../components/ActionPill.vue";
+import type { AuditVerify, Proposal } from "../api/types";
+import VerdictBand from "../components/VerdictBand.vue";
 import AgentReading from "../components/AgentReading.vue";
 import AuditChain from "../components/AuditChain.vue";
 import DecisionPanel from "../components/DecisionPanel.vue";
@@ -20,7 +20,6 @@ import StageProgress from "../components/StageProgress.vue";
 import { usePolling } from "../composables/usePolling";
 import { useServerHealth } from "../composables/useServer";
 import { flagTitle, sortFlags, verdictSummary } from "../lib/flags";
-import { ACTION_MEANING } from "../lib/stories";
 import { formatDateTime, formatLocalTime, nextUtcMidnight } from "../lib/format";
 import { ACTION_LABEL, extractionFailed, isTerminal, stageLabel, statusView } from "../lib/status";
 
@@ -131,12 +130,6 @@ const canDecide = computed(
     proposal.value.invoice_status === "pending_approval",
 );
 const uploaded = computed(() => route.query.uploaded);
-
-const HEADLINES: Record<Action, string> = {
-  block: "Block this payment",
-  clarify: "Ask the vendor before paying",
-  approve: "Ready to approve",
-};
 
 // Announced politely as the case moves through the pipeline.
 const liveStatus = computed(() => {
@@ -249,13 +242,7 @@ const liveStatus = computed(() => {
 
       <template v-else>
         <section class="verdict" aria-labelledby="verdict-title" data-testid="verdict">
-          <div class="verdict-label">
-            <span class="eyebrow">Proposed action</span>
-            <ActionPill :action="proposal.final_action" />
-            <span v-if="view?.closed" class="eyebrow">· {{ view.label }}</span>
-          </div>
-          <h1 id="verdict-title">{{ HEADLINES[proposal.final_action] }}</h1>
-          <p class="verdict-meaning" data-testid="verdict-meaning">{{ ACTION_MEANING[proposal.final_action] }}</p>
+          <VerdictBand :action="proposal.final_action" :closed-label="view?.closed ? view.label : undefined" />
           <!-- An unreadable invoice is explained by the banner below instead. -->
           <p v-if="!readFailed" class="lead">{{ verdictSummary(flags) }}</p>
           <div v-if="readFailed" class="banner" data-testid="extraction-failed">
@@ -392,19 +379,9 @@ const liveStatus = computed(() => {
   display: grid;
   gap: var(--space-16);
 }
-.verdict-label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-}
 .eyebrow {
   font-size: 14px;
   font-weight: 600;
-  color: var(--muted);
-}
-.verdict-meaning {
-  margin: 0;
   color: var(--muted);
 }
 .eyebrow-block {

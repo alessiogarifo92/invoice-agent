@@ -3,6 +3,7 @@ import { onMounted } from "vue";
 import { RouterLink, RouterView } from "vue-router";
 
 import { api } from "./api";
+import ChainMark from "./components/ChainMark.vue";
 import HealthBanner from "./components/HealthBanner.vue";
 import { useHealth } from "./composables/useHealth";
 import { provideServerHealth } from "./composables/useServer";
@@ -16,7 +17,7 @@ onMounted(() => health.start());
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="site-header-inner">
-      <RouterLink to="/" class="wordmark">invoice-agent</RouterLink>
+      <RouterLink to="/" class="wordmark"><ChainMark />invoice-agent</RouterLink>
       <span class="synthetic">Synthetic data</span>
       <nav class="site-nav" aria-label="Main">
         <RouterLink to="/" class="nav-link">Inbox</RouterLink>
@@ -65,6 +66,7 @@ onMounted(() => health.start());
 .wordmark {
   display: inline-flex;
   align-items: center;
+  gap: 10px;
   min-height: var(--target);
   font: 600 19px/1 var(--font-display);
   letter-spacing: -0.02em;

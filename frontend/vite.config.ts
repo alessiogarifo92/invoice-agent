@@ -4,5 +4,6 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [vue()],
   // Unit tests only; the Playwright specs in e2e/ run with `npm run e2e`.
-  test: { environment: "jsdom", include: ["src/**/*.test.ts"] },
+  // `css.include`: let tokens.css through as text, so verdict.test.ts checks contrast on the real tokens.
+  test: { environment: "jsdom", include: ["src/**/*.test.ts"], css: { include: [/tokens\.css/] } },
 });
