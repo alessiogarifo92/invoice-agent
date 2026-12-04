@@ -588,6 +588,139 @@ def test_extraction_never_uses_the_agent_fallback_model() -> None:
     assert len(h.primary.calls) == 3
 
 
+# --- quota per model (#51) ---------------------------------------------------------------
+
+
+def _model_quota(provider: str = "gemini") -> QuotaExhausted:
+    return QuotaExhausted(provider, status=429, model_scoped=True)
+
+
+def test_a_per_model_quota_moves_the_loop_to_the_fallback_model_and_blocks_only_that_model() -> (
+    None
+):
+    h = Harness(
+        _gemini(
+            _step(ToolCall("1", "get_vendor", {})),
+            _model_quota(),
+            _step(ToolCall("2", "propose_payment", {"action": "clarify"})),
+        ),
+        _groq(),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    result = _tools(h)
+    assert result.model == LITE and result.stop_reason == "completed"
+    assert h.primary.calls[-1]["history"] == []
+    assert h.fallback is not None and h.fallback.calls == []
+    reset = datetime(2026, 11, 15, 8, 0, tzinfo=UTC)  # next midnight Pacific
+    assert h.ledger.budget == {("gemini", "gemini-3.6-flash"): reset}
+    # Not retried: a daily quota is never retried.
+    assert h.sleeps == []
+
+
+def test_a_blocked_agent_model_is_skipped_before_any_request() -> None:
+    h = Harness(
+        _gemini(_step(ToolCall("p", "propose_payment", {"action": "block"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1), "gemini-3.6-flash")
+    result = _tools(h)
+    assert result.model == LITE and [c["model"] for c in h.primary.calls] == [LITE]
+    assert [r.model for r in h.rows()] == [LITE]
+
+
+def test_a_skipped_agent_model_still_restarts_the_tools_once() -> None:
+    restarts: list[int] = []
+    h = Harness(
+        _gemini(_step(ToolCall("p", "propose_payment", {"action": "block"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1), "gemini-3.6-flash")
+    result = h.gateway.run_tools(
+        "agent",
+        "rules",
+        INVOICE_TEXT,
+        [LOOKUP, PROPOSE],
+        {"get_vendor": lambda args: {"name": "Acme"}},
+        "propose_payment",
+        Limits(),
+        on_restart=lambda: restarts.append(1),
+    )
+    assert result.model == LITE and restarts == [1]
+
+
+def test_every_agent_model_blocked_and_no_other_provider_parks_the_invoice() -> None:
+    h = Harness(_gemini(), llm_model_agent_gemini_fallback=LITE)
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1), "gemini-3.6-flash")
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=2), LITE)
+    with pytest.raises(QuotaUnavailable) as info:
+        _tools(h)
+    assert info.value.providers == ["gemini"] and info.value.reason == "providers"
+    assert h.primary.calls == [] and h.rows() == []
+
+
+def test_a_provider_block_wins_over_a_free_fallback_model() -> None:
+    # The provider row is checked before the model row: no model of a blocked provider runs.
+    h = Harness(
+        _gemini(),
+        _groq(_step(ToolCall("g", "propose_payment", {"action": "approve"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1))
+    assert _tools(h).provider == "groq" and h.primary.calls == []
+
+
+def test_a_model_block_that_has_expired_does_not_count() -> None:
+    h = Harness(
+        _gemini(_step(ToolCall("p", "propose_payment", {"action": "block"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    h.ledger.set_exhausted_until("gemini", NOW - timedelta(seconds=1), "gemini-3.6-flash")
+    assert _tools(h).model == "gemini-3.6-flash"
+
+
+def test_both_agent_models_out_of_quota_go_to_the_other_provider() -> None:
+    h = Harness(
+        _gemini(_model_quota(), _model_quota()),
+        _groq(_step(ToolCall("g", "propose_payment", {"action": "approve"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    result = _tools(h)
+    assert result.provider == "groq"
+    assert set(h.ledger.budget) == {("gemini", "gemini-3.6-flash"), ("gemini", LITE)}
+
+
+def test_a_per_model_quota_without_a_fallback_model_goes_to_the_other_provider() -> None:
+    h = Harness(
+        _gemini(_model_quota()),
+        _groq(_step(ToolCall("g", "propose_payment", {"action": "approve"}))),
+    )
+    assert _tools(h).provider == "groq"
+    assert set(h.ledger.budget) == {("gemini", "gemini-3.6-flash")}
+
+
+def test_a_provider_wide_quota_skips_the_fallback_model_and_blocks_every_model() -> None:
+    h = Harness(
+        _gemini(_quota("gemini")),
+        _groq(_step(ToolCall("g", "propose_payment", {"action": "approve"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    assert _tools(h).provider == "groq" and len(h.primary.calls) == 1
+    assert set(h.ledger.budget) == {("gemini", "")}
+
+
+def test_extraction_on_a_model_out_of_quota_goes_to_the_other_provider() -> None:
+    h = Harness(_gemini(_model_quota()), _groq(GOOD), llm_model_agent_gemini_fallback=LITE)
+    result = h.extract()
+    assert result.provider == "groq"
+    assert set(h.ledger.budget) == {("gemini", "gemini-3.5-flash-lite")}
+
+
+def test_a_blocked_extract_model_leaves_the_agent_model_free() -> None:
+    h = Harness(_gemini(_step(ToolCall("p", "propose_payment", {"action": "block"}))))
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1), "gemini-3.5-flash-lite")
+    assert _tools(h).model == "gemini-3.6-flash"
+
+
 def test_gemini_daily_reset_is_pacific_midnight() -> None:
     from datetime import UTC, datetime
 

@@ -63,13 +63,18 @@ def quota_retry_at(conn: Connection, providers: list[str]) -> datetime:
 
     A provider with budget_state.exhausted_until ahead is back then; one without (soft cap,
     an unconfirmed quota error, the per-demo-token cap) at the next 00:00 UTC, when the
-    ledger's daily counts restart.
+    ledger's daily counts restart. A block on one model (#51) does not block the provider (its
+    other models may still answer), so it counts only up to that next 00:00 UTC: a job parked
+    for a daily count must not wait for a model's later reset. Waking too early costs nothing,
+    since the gateway checks budget_state before any request and the job parks again.
     """
     midnight = "(date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day') AT TIME ZONE 'UTC'"
     retry_at: datetime = conn.execute(
         text(
-            "SELECT COALESCE(min(CASE WHEN b.exhausted_until > now() THEN b.exhausted_until "
-            f"ELSE {midnight} END), {midnight}) "
+            "SELECT COALESCE(min(CASE WHEN b.exhausted_until IS NULL "
+            f"OR b.exhausted_until <= now() THEN {midnight} "
+            "WHEN b.model = '' THEN b.exhausted_until "
+            f"ELSE LEAST(b.exhausted_until, {midnight}) END), {midnight}) "
             "FROM unnest(CAST(:providers AS text[])) AS p(provider) "
             "LEFT JOIN budget_state b ON b.provider = p.provider"
         ),

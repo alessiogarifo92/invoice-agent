@@ -74,4 +74,6 @@ but saving the source file as plain "UTF-8" avoids the problem everywhere.
 ## 6. Go / no-go
 
 The owner decides. Rollback: Render → Events → redeploy the previous commit; Pages → Deployments
-→ roll back. Migrations so far only add tables/columns, so the previous code runs on the new schema.
+→ roll back. Migrations up to 0003 only add tables/columns, so the previous code runs on the new
+schema. 0004 (#51) changes `budget_state`'s primary key: code from before it fails on the new
+schema, so a rollback past it needs `alembic downgrade 0003` first (it drops per-model blocks).

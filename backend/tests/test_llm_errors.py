@@ -81,7 +81,34 @@ def test_gemini_per_day_quota_is_exhausted_not_retried() -> None:
     assert isinstance(error, QuotaExhausted)
     assert error.confirmed and error.period == "day" and error.reset_at is None
     assert error.code == "quota_exhausted" and error.status == 429
+    # The quota id names the model: only that model is out (#51).
+    assert error.model_scoped
     _assert_no_body(error)
+
+
+def test_gemini_per_day_quota_per_project_blocks_the_whole_provider() -> None:
+    error = classify_gemini(429, {}, _gemini_429("GenerateRequestsPerDayPerProject-FreeTier"))
+    assert isinstance(error, QuotaExhausted) and not error.model_scoped
+
+
+def test_gemini_one_per_project_daily_violation_blocks_the_whole_provider() -> None:
+    # A per-model daily violation listed first must not hide a per-project one (#51).
+    body = _gemini_429(
+        "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+        "GenerateRequestsPerDayPerProject-FreeTier",
+    )
+    error = classify_gemini(429, {}, body)
+    assert isinstance(error, QuotaExhausted) and not error.model_scoped
+
+
+def test_gemini_only_per_model_daily_violations_block_only_the_model() -> None:
+    body = _gemini_429(
+        "GenerateRequestsPerMinutePerProject-FreeTier",
+        "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+        "GenerateContentInputTokensPerDayPerProjectPerModel-FreeTier",
+    )
+    error = classify_gemini(429, {}, body)
+    assert isinstance(error, QuotaExhausted) and error.model_scoped
 
 
 def test_gemini_per_day_wins_over_a_per_minute_violation() -> None:
@@ -191,6 +218,8 @@ def test_groq_daily_limit_is_exhausted_even_with_retry_after(
     assert isinstance(error, QuotaExhausted)
     assert error.period == "day" and error.reset_in_s == reset_in_s
     assert "org_x" not in str(error)
+    # "for model ..." scopes it to that model (#51); a message that names none is provider-wide.
+    assert error.model_scoped == ("for model" in message)
 
 
 def test_groq_429_without_header_or_daily_signal_gets_the_default_wait() -> None:
@@ -293,4 +322,4 @@ def test_gemini_402_prepay_depleted_is_quota() -> None:
     from app.llm.errors import QuotaExhausted, classify_gemini
 
     err = classify_gemini(402, {}, {"error": {"code": 402, "status": "FAILED_PRECONDITION"}})
-    assert isinstance(err, QuotaExhausted)
+    assert isinstance(err, QuotaExhausted) and not err.model_scoped
