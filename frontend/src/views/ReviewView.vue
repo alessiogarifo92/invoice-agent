@@ -20,6 +20,7 @@ import StageProgress from "../components/StageProgress.vue";
 import { usePolling } from "../composables/usePolling";
 import { useServerHealth } from "../composables/useServer";
 import { flagTitle, sortFlags, verdictSummary } from "../lib/flags";
+import { ACTION_MEANING } from "../lib/stories";
 import { formatDateTime } from "../lib/format";
 import { ACTION_LABEL, extractionFailed, isTerminal, stageLabel, statusView } from "../lib/status";
 
@@ -230,6 +231,7 @@ const liveStatus = computed(() => {
             <span v-if="view?.closed" class="eyebrow">· {{ view.label }}</span>
           </div>
           <h1 id="verdict-title">{{ HEADLINES[proposal.final_action] }}</h1>
+          <p class="verdict-meaning" data-testid="verdict-meaning">{{ ACTION_MEANING[proposal.final_action] }}</p>
           <!-- An unreadable invoice is explained by the banner below instead. -->
           <p v-if="!readFailed" class="lead">{{ verdictSummary(flags) }}</p>
           <div v-if="readFailed" class="banner" data-testid="extraction-failed">
@@ -366,6 +368,10 @@ const liveStatus = computed(() => {
 .eyebrow {
   font-size: 14px;
   font-weight: 600;
+  color: var(--muted);
+}
+.verdict-meaning {
+  margin: 0;
   color: var(--muted);
 }
 .eyebrow-block {

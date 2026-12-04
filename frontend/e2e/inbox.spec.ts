@@ -77,3 +77,38 @@ test("shows a loading state until the cases arrive", async ({ page }, testInfo) 
   release();
   await expect(page.getByTestId("case-card")).toHaveCount(CARDS.length);
 });
+
+test("the intro says what the app does, links the stories and explains the actions", async ({ page }, testInfo) => {
+  const problems = watchConsole(page);
+  await mockApi(page);
+  await page.goto("/");
+  const intro = page.getByTestId("inbox-intro");
+  await expect(intro).toContainText("AI checks supplier invoices before anyone pays them");
+  await expect(intro.getByRole("listitem").filter({ hasText: "You decide" })).toBeVisible();
+
+  const stories = page.getByTestId("story");
+  await expect(stories).toHaveCount(4);
+  // A story the inbox holds opens its case; one it lacks points to the synthetic sample PDF.
+  await expect(stories.filter({ hasText: "INV-SEED-037" })).toHaveAttribute("href", /\/invoices\//);
+  const sample = stories.filter({ hasText: "INV-SEED-001" });
+  await expect(sample).toHaveAttribute("href", /data\/seed\/invoices\/INV-SEED-001\.pdf$/);
+  await expect(sample).toContainText("sample PDF");
+
+  const meanings = page.getByTestId("action-meanings");
+  await meanings.getByText("What do Block, Clarify and Approve mean?").click();
+  await expect(meanings).toContainText("Ask the vendor before paying");
+  await expectTouchTargets(page);
+  await shot(page, testInfo, "inbox-intro");
+
+  await stories.filter({ hasText: "INV-SEED-037" }).click();
+  await expect(page).toHaveURL(/\/invoices\//);
+  expect(problems).toEqual([]);
+});
+
+test("the intro and its stories show while the cases are still loading", async ({ page }) => {
+  await mockApi(page, { list: () => new Promise(() => {}) });
+  await page.goto("/");
+  await expect(page.getByTestId("inbox-loading")).toBeVisible();
+  await expect(page.getByTestId("inbox-intro")).toBeVisible();
+  await expect(page.getByTestId("story").first()).toHaveAttribute("href", /sample|\.pdf$/);
+});

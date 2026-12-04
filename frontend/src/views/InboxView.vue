@@ -10,6 +10,7 @@ import { isUnreachable, userMessage } from "../api/client";
 import type { InvoiceCard } from "../api/types";
 import CaseCard from "../components/CaseCard.vue";
 import FilterGroup from "../components/FilterGroup.vue";
+import InboxIntro from "../components/InboxIntro.vue";
 import { usePolling } from "../composables/usePolling";
 import { useServerHealth } from "../composables/useServer";
 import {
@@ -129,8 +130,9 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
   <div class="inbox">
     <header class="inbox-head">
       <h1>Inbox</h1>
+      <InboxIntro :cards="cards" />
       <p class="muted">
-        Each invoice is a case: what was proposed, the evidence, and your decision.
+        Each invoice below is a case: what was proposed, the evidence, and your decision.
         <template v-if="polling.data.value">
           <span class="mono" data-testid="case-count">{{ total }}</span> {{ total === 1 ? "case" : "cases" }}, all synthetic.
         </template>
@@ -205,7 +207,7 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
 }
 .inbox-head {
   display: grid;
-  gap: var(--space-8);
+  gap: var(--space-24);
 }
 .filters {
   display: flex;
