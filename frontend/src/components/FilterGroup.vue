@@ -48,6 +48,8 @@ const model = defineModel<T>({ required: true });
   gap: var(--space-8);
 }
 .filter-option {
+  /* Keeps the visually hidden radio inside its label, so it never leaves the scroller. */
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-8);
@@ -77,6 +79,22 @@ const model = defineModel<T>({ required: true });
 @media (hover: hover) and (pointer: fine) {
   .filter-option:not(.selected):hover {
     border-color: var(--muted);
+  }
+}
+@media (max-width: 560px) {
+  .filter-options {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* Room for the focus ring inside the scroller. */
+    padding: 3px;
+    margin: -3px;
+  }
+  .filter-options::-webkit-scrollbar {
+    display: none;
+  }
+  .filter-option {
+    flex: none;
   }
 }
 .filter-count {

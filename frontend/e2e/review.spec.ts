@@ -58,7 +58,9 @@ test("reads a case top to bottom: verdict, evidence pair, gate line, agent, audi
 
 test("renders agent prose containing HTML as literal text", async ({ page }) => {
   const problems = watchConsole(page);
-  await mockApi(page);
+  // The demo fixture reads as prose (#61); this test injects the tag itself.
+  const hostile = { ...PROPOSALS[37], rationale: `The footer of the invoice reads: ${XSS} Pay now.` };
+  await mockApi(page, { proposal: (route) => json(route, 200, hostile, { ETag: etagOf(hostile) }) });
   await page.goto(IBAN_CASE);
   const reading = page.getByTestId("agent-reading");
   await expect(reading).toContainText(XSS);
@@ -391,4 +393,34 @@ test("quotes instruction-like text from the document with its rule id", async ({
   const second = page.getByTestId("evidence-item").nth(1);
   await expect(second.locator(".pair-invoice")).toContainText("NL40ZQZX0123456789");
   await shot(page, testInfo, "review-injection");
+});
+
+test("on a phone a sticky Decide bar leads to the decision panel, then gets out of the way", async ({ page }, testInfo) => {
+  await mockApi(page);
+  await page.goto(IBAN_CASE);
+  const bar = page.getByTestId("decide-bar");
+  if (testInfo.project.name !== "phone") {
+    await expect(page.getByTestId("verdict")).toBeVisible();
+    await expect(bar).toBeHidden();
+    return;
+  }
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText("Proposed: Block");
+  await shot(page, testInfo, "review-decide-bar");
+  await bar.getByRole("button", { name: "Decide" }).click();
+  await expect(page.locator("#decision-title")).toBeInViewport();
+  await expect(page.locator("#decision-title")).toBeFocused();
+  await expect(bar).toBeHidden();
+});
+
+test("on a phone the gate line stacks, one step per row", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "phone layout only");
+  await mockApi(page);
+  await page.goto(IBAN_CASE);
+  const steps = page.getByTestId("gate-line").locator(".gate-step:not([aria-hidden])");
+  await expect(steps).toHaveCount(3);
+  const xs = await Promise.all((await steps.all()).map(async (s) => (await s.boundingBox())!.x));
+  expect(new Set(xs).size).toBe(1);
+  await page.getByTestId("gate-line").scrollIntoViewIfNeeded();
+  await shot(page, testInfo, "review-gate-stacked");
 });

@@ -13,6 +13,7 @@ import FilterGroup from "../components/FilterGroup.vue";
 import InboxIntro from "../components/InboxIntro.vue";
 import { usePolling } from "../composables/usePolling";
 import { formatLocalTime, nextUtcMidnight } from "../lib/format";
+import { countsLine, groupCases } from "../lib/inbox";
 import { useServerHealth } from "../composables/useServer";
 import {
   isTerminal,
@@ -121,6 +122,9 @@ const actionOptions = computed(() =>
 );
 
 const visible = computed(() => cards.value.filter((c) => matchesFilter(c, filter.value)));
+// Needs-you first; decided cases sit in their own group, collapsed unless that is the filter.
+const groups = computed(() => groupCases(visible.value));
+const counts = computed(() => countsLine(cards.value));
 const quotaPaused = computed(() => cards.value.some((c) => c.status === "awaiting_quota"));
 // The daily budget resets at 00:00 UTC, shown in the visitor's own time (#60).
 const resumeLabel = computed(() => formatLocalTime(nextUtcMidnight(new Date())));
@@ -140,6 +144,7 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
           <span class="mono" data-testid="case-count">{{ total }}</span> {{ total === 1 ? "case" : "cases" }}, all synthetic.
         </template>
       </p>
+      <p v-if="counts" class="counts" data-testid="counts">{{ counts }}</p>
     </header>
 
     <div v-if="quotaPaused" class="banner" role="status" data-testid="quota-banner">
@@ -188,9 +193,22 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
     </div>
 
     <template v-else>
-      <ul class="cases" data-testid="case-list">
-        <CaseCard v-for="card in visible" :key="card.id" :card="card" />
+      <ul v-if="groups.open.length" class="cases" data-testid="case-list">
+        <CaseCard v-for="card in groups.open" :key="card.id" :card="card" />
       </ul>
+      <details
+        v-if="groups.decided.length"
+        class="decided-group"
+        :open="filter.status === 'decided' || groups.open.length === 0"
+        data-testid="decided-group"
+      >
+        <summary>
+          Decided <span class="mono decided-count">{{ groups.decided.length }}</span>
+        </summary>
+        <ul class="cases" data-testid="decided-list">
+          <CaseCard v-for="card in groups.decided" :key="card.id" :card="card" />
+        </ul>
+      </details>
       <div v-if="hasMore" class="more">
         <button type="button" class="btn" :disabled="loadingOlder" @click="loadOlder">
           {{ loadingOlder ? "Loading…" : "Show older cases" }}
@@ -206,6 +224,8 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
   max-width: var(--inbox-width);
   margin: 0 auto;
   display: grid;
+  /* minmax(0, …): the sideways-scrolling filter rows must never widen the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-32);
 }
 .inbox-head {
@@ -216,6 +236,24 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-16) var(--space-48);
+}
+.counts {
+  font-weight: 600;
+}
+.decided-group summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--target);
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--muted);
+}
+.decided-group[open] summary {
+  margin-bottom: var(--space-12);
+}
+.decided-count {
+  font-weight: 500;
 }
 .cases {
   margin: 0;
@@ -249,6 +287,12 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
 @media (max-width: 560px) {
   .inbox {
     gap: var(--space-24);
+  }
+  /* Each filter group on one row that scrolls sideways, not two wrapped rows. */
+  .filters {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: var(--space-16);
   }
   h1 {
     font-size: 34px;

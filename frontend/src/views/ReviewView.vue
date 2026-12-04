@@ -2,7 +2,7 @@
 // One case, read top to bottom (DESIGN.md "C · Case File — Review"): verdict, evidence, how
 // the action was set, the agent's reading, the decision, the audit chain. The invoice is
 // polled while the worker runs; the proposal is read once it is ready, with its ETag.
-import { computed, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 
 import { api } from "../api";
@@ -98,6 +98,30 @@ const firstLoadFailed = computed(() => invoice.value === null && invoicePoll.err
 const flags = computed(() => (proposal.value ? sortFlags(proposal.value.flags) : []));
 const markers = computed(() => flags.value.map((f, i) => ({ number: i + 1, title: flagTitle(f.code) })));
 const readFailed = computed(() => extractionFailed(flags.value));
+// Phones (#61): the decision panel is far down a long page, so a bar at the bottom offers
+// "Decide" until the panel itself is on screen.
+const decisionSection = ref<HTMLElement | null>(null);
+const decisionInView = ref(false);
+let decisionObserver: IntersectionObserver | null = null;
+watch(decisionSection, (el) => {
+  decisionObserver?.disconnect();
+  decisionObserver = null;
+  decisionInView.value = false;
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  decisionObserver = new IntersectionObserver(([entry]) => {
+    decisionInView.value = entry?.isIntersecting ?? false;
+  });
+  decisionObserver.observe(el);
+});
+onBeforeUnmount(() => decisionObserver?.disconnect());
+
+function goToDecision(): void {
+  const el = decisionSection.value;
+  if (!el) return;
+  el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  el.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+}
+
 const canDecide = computed(
   () =>
     proposal.value !== null &&
@@ -158,7 +182,7 @@ const liveStatus = computed(() => {
       <header class="case-meta">
         <p class="mono muted meta-line">
           <span>{{ invoice.filename }}</span>
-          <span aria-hidden="true">·</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
           <span>received {{ formatDateTime(invoice.created_at) }}</span>
         </p>
         <button type="button" class="btn" data-testid="open-pdf" @click="drawerOpen = true">View the PDF</button>
@@ -265,8 +289,8 @@ const liveStatus = computed(() => {
           <AgentReading :rationale="proposal.rationale" :evidence="proposal.evidence" />
         </section>
 
-        <section class="section" aria-labelledby="decision-title">
-          <h2 id="decision-title">Your decision</h2>
+        <section ref="decisionSection" class="section" aria-labelledby="decision-title">
+          <h2 id="decision-title" tabindex="-1">Your decision</h2>
           <div v-if="proposal.decision" class="decided" data-testid="decision-recorded">
             <p>
               <strong>Decided: {{ ACTION_LABEL[proposal.decision.action] }}</strong>
@@ -308,6 +332,15 @@ const liveStatus = computed(() => {
         @dock="dockWidth = $event"
       />
     </template>
+
+    <div
+      v-if="proposal && !proposal.decision && canDecide && etag && !decisionInView"
+      class="decide-bar"
+      data-testid="decide-bar"
+    >
+      <span class="decide-bar-text">Proposed: {{ ACTION_LABEL[proposal.final_action] }}</span>
+      <button type="button" class="btn btn-primary" @click="goToDecision">Decide</button>
+    </div>
   </article>
 </template>
 
@@ -415,9 +448,43 @@ const liveStatus = computed(() => {
   display: grid;
   gap: var(--space-16);
 }
+.decide-bar {
+  display: none;
+}
+@media (max-width: 760px) {
+  .decide-bar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12);
+    padding: var(--space-12) var(--space-16) calc(var(--space-12) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--rule);
+    background: var(--ground);
+  }
+  .decide-bar .btn {
+    min-height: var(--target-decision);
+    padding: 0 var(--space-32);
+  }
+  .decide-bar-text {
+    font-weight: 600;
+  }
+  /* Room so the bar never covers the last lines of the page. */
+  .case-file:has(.decide-bar) {
+    padding-bottom: 96px;
+  }
+}
 @media (max-width: 560px) {
   .case-file {
     gap: var(--space-32);
+  }
+  .meta-line {
+    flex-direction: column;
+  }
+  .meta-dot {
+    display: none;
   }
   .crumbs {
     margin-bottom: calc(-1 * var(--space-16));

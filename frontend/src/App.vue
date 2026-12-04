@@ -30,8 +30,7 @@ onMounted(() => health.start());
   </main>
   <footer class="site-footer">
     <p>
-      Every invoice, vendor and bank account here is synthetic. Approving a case only marks it
-      approved for payment; nothing is ever paid.
+      Approving a case only marks it approved for payment; nothing is ever paid.
     </p>
   </footer>
 </template>

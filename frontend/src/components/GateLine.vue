@@ -62,6 +62,21 @@ defineProps<{ ruleFloor: Action; agentAction: Action | null; finalAction: Action
 .gate-final .gate-label {
   font-weight: 700;
 }
+/* Narrow screens: one step per row, arrows pointing down, no dangling "→". */
+@media (max-width: 560px) {
+  .gate-line {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .gate-label {
+    min-width: 96px;
+  }
+  .gate-arrow {
+    display: inline-block;
+    margin-left: 40px;
+    transform: rotate(90deg);
+  }
+}
 .gate-note {
   color: var(--muted);
   font-size: 15px;

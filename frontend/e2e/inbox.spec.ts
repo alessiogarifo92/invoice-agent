@@ -127,3 +127,52 @@ test("the intro and its stories show while the cases are still loading", async (
   await expect(page.getByTestId("inbox-intro")).toBeVisible();
   await expect(page.getByTestId("story").first()).toHaveAttribute("href", /sample|\.pdf$/);
 });
+
+test("needs-you first, a counts line, decided cases collapsed, dates in local time", async ({ page }, testInfo) => {
+  await mockApi(page);
+  await page.goto("/");
+  await expect(page.getByTestId("counts")).toHaveText("3 need review · 2 in progress · 1 failed · 1 blocked · 1 clarifying · 1 approved");
+  const open = page.getByTestId("case-list").getByTestId("case-card");
+  await expect(open).toHaveCount(6);
+  // Block before Clarify among the cases waiting for a person, then what is still running.
+  await expect(open.nth(0)).toContainText("Martin Office Supplies");
+  for (const i of [1, 2]) await expect(open.nth(i).locator(".pill")).toHaveText("Clarify");
+  await expect(open.nth(3)).toContainText("Paused");
+  // Decided cases sit in their own group, collapsed.
+  const decided = page.getByTestId("decided-group");
+  await expect(decided).not.toHaveAttribute("open", "");
+  await expect(page.getByTestId("decided-list")).toBeHidden();
+  await decided.locator("summary").click();
+  await expect(page.getByTestId("decided-list").getByTestId("case-card")).toHaveCount(3);
+  // The playwright zone is Europe/Rome: 08:35 UTC shows as 09:35, and no "UTC" anywhere.
+  await expect(open.nth(0)).toContainText("17 Nov 2026, 09:35");
+  await expect(page.locator("body")).not.toContainText("UTC");
+  await expectTouchTargets(page);
+  await shot(page, testInfo, "inbox-grouped");
+});
+
+test("the Decided filter shows the decided group open", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/?status=decided");
+  await expect(page.getByTestId("decided-group")).toHaveAttribute("open", "");
+  await expect(page.getByTestId("decided-list").getByTestId("case-card")).toHaveCount(3);
+});
+
+test("on a phone each filter group is one row that scrolls sideways", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "phone layout only");
+  await mockApi(page);
+  await page.goto("/");
+  for (const group of await page.locator(".filter-options").all()) {
+    const box = (await group.boundingBox())!;
+    expect(box.height).toBeLessThan(60);
+  }
+  const status = page.locator(".filter-options").first();
+  expect(await status.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+});
+
+test("the inbox never scrolls sideways", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/");
+  await expect(page.getByTestId("case-card").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});

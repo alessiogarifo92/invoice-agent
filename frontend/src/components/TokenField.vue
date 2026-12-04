@@ -24,6 +24,7 @@ defineExpose({ focus: () => input.value?.focus() });
     <div v-if="store.token.value" class="token-set">
       <p><strong>Demo token set</strong> for this tab.</p>
       <button type="button" class="btn btn-quiet" @click="store.forget()">Forget it</button>
+      <p class="field-hint token-set-hint">{{ purpose }}</p>
     </div>
     <form v-else class="field" @submit.prevent="save">
       <label class="field-label" :for="id">Demo token</label>
@@ -64,6 +65,9 @@ defineExpose({ focus: () => input.value?.focus() });
 </template>
 
 <style scoped>
+.token-set-hint {
+  flex-basis: 100%;
+}
 .token-set {
   display: flex;
   flex-wrap: wrap;

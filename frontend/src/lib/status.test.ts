@@ -60,7 +60,7 @@ describe("statusView", () => {
     expect(statusView("pending_approval", "block").summary).toMatch(/Proposed: Block/);
   });
 
-  it("says nothing is paid on approval and that quota pauses resume at 00:00 UTC", () => {
+  it("says nothing is paid on approval and that quota pauses resume at the daily reset", () => {
     expect(statusView("approved_for_payment").summary).toMatch(/nothing is paid/i);
     expect(statusView("awaiting_quota").summary).toMatch(/resumes when the daily budget resets/);
   });
