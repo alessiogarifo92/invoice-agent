@@ -33,6 +33,7 @@ function card(status: InvoiceStatus, final_action: InvoiceCard["final_action"] =
     invoice_number: null,
     total: null,
     currency: null,
+    top_flag: null,
   };
 }
 

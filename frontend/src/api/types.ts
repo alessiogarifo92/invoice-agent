@@ -24,6 +24,8 @@ export interface InvoiceCard {
   invoice_number: string | null;
   total: string | null;
   currency: string | null;
+  // The code of the current proposal's most severe flag (#58); words it via flagTitle.
+  top_flag: string | null;
 }
 
 export interface InvoicePage {

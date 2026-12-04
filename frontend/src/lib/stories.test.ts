@@ -15,6 +15,7 @@ function card(id: string, filename: string, created_at: string): InvoiceCard {
     invoice_number: null,
     total: null,
     currency: null,
+    top_flag: null,
   };
 }
 
