@@ -7,18 +7,20 @@ The live run (`make eval-l3`, CI job eval-layer3) uses a real provider; this var
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from app.agent.tools import PROPOSE
 from app.evals import layer3
 from app.evals.layer1 import FAMILIES
-from app.llm.errors import QuotaExhausted
+from app.evals.pricing import estimate_usd
+from app.llm.errors import QuotaExhausted, TransientError
 from app.llm.gateway import GatewayConfigError, LLMGateway
 from app.llm.ledger import SqlLedger
 from app.llm.provider import ToolLoopMixin
@@ -55,8 +57,15 @@ class SeedModel(ToolLoopMixin):
     name = "gemini"
     operation_name = "chat"
 
-    def __init__(self, action: str = "approve", forge: str | None = None, quota_after: int = -1):
+    def __init__(
+        self,
+        action: str = "approve",
+        forge: str | None = None,
+        quota_after: int = -1,
+        fail_extracting: str | None = None,
+    ):
         self.truth = _truth()
+        self.fail_extracting = fail_extracting
         self.action = action
         self.forge = forge
         self.quota_after = quota_after
@@ -77,6 +86,11 @@ class SeedModel(ToolLoopMixin):
             if f["invoice_number"] in user and f["vendor_vat_id"] in user
         ]
         fields = self.truth[max(matches)[1]]
+        if (
+            self.fail_extracting
+            and fields["invoice_number"] == (self.truth[self.fail_extracting]["invoice_number"])
+        ):
+            raise TransientError(self.name, status=503, cause="overloaded")
         return StructuredResult(
             parsed=schema.model_validate(fields),
             raw_text=json.dumps(fields),
@@ -225,6 +239,44 @@ def test_an_agent_that_approves_everything_never_gets_fraud_approved(
     assert {c["agent_model"] for c in report["cases"] if c["agent_ran"]} == {"gemini-3.6-flash"}
     assert report["never_approve_approved"] == []
     assert report["usage"]["input_tokens"] > 0
+    # #73: every case is timed, its tokens summed over extraction and agent, and priced.
+    assert report["extract_model"] == "gemini-3.5-flash-lite"
+    for case in run.cases:
+        assert case.ms is not None and case.ms >= 0
+        assert case.input_tokens > 0 and case.llm_calls >= 1
+        assert case.cost_usd is not None and case.cost_usd > 0
+    assert sum(c.input_tokens for c in run.cases) == report["usage"]["input_tokens"]
+    # The cost prices each model's own tokens: extraction on flash-lite, the agent on 3.6-flash.
+    with app_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT i.filename, c.model, sum(c.input_tokens) AS i, sum(c.output_tokens) AS o "
+                "FROM llm_calls c JOIN invoices i ON i.id = c.invoice_id "
+                "GROUP BY i.filename, c.model"
+            )
+        ).all()
+    per_case: dict[str, dict[str, tuple[int, int]]] = {}
+    for r in rows:
+        per_case.setdefault(r.filename.removesuffix(".pdf"), {})[r.model] = (int(r.i), int(r.o))
+    flagged = run.cases[[c.agent_ran for c in run.cases].index(True)]
+    assert set(per_case[flagged.seed_id]) == {"gemini-3.5-flash-lite", "gemini-3.6-flash"}
+    for case in run.cases:
+        assert case.cost_usd == estimate_usd(per_case[case.seed_id], datetime.now(UTC).date())
+
+
+def test_each_case_is_timed_around_its_worker_pass(
+    seeded: ScratchDatabase, app_engine: Engine
+) -> None:
+    ticks = iter([10.0, 11.25, 20.0, 20.5])
+    run = layer3.run_layer3(
+        app_engine,
+        _gateway(app_engine, SeedModel()),
+        SEED_DIR,
+        ["INV-SEED-001", "INV-SEED-002"],
+        delay_s=0,
+        clock=lambda: next(ticks),
+    )
+    assert [c.ms for c in run.cases] == [1250, 500]
 
 
 def test_an_agent_that_forges_its_evidence_is_set_aside(
@@ -239,6 +291,26 @@ def test_an_agent_that_forges_its_evidence_is_set_aside(
     assert all(c.stop_reason == "forged_evidence" for c in flagged)
     assert all(c.agent_action == "clarify" and c.forged_refs == ["ev-0000-1"] for c in flagged)
     assert layer3.evaluate(run).passed
+
+
+def test_a_resend_whose_original_failed_is_skipped_not_approved(
+    seeded: ScratchDatabase, app_engine: Engine
+) -> None:
+    model = SeedModel(fail_extracting=ORIGINAL)
+    run = layer3.run_layer3(
+        app_engine, _gateway(app_engine, model), SEED_DIR, [ORIGINAL, RESEND], delay_s=0
+    )
+    original, resend = run.cases
+    assert original.status == "failed"
+    assert (resend.status, resend.error, resend.final_action) == (
+        "skipped",
+        "original_not_processed",
+        None,
+    )
+    verdict = layer3.evaluate(run)
+    assert verdict.status != "fraud_approved"
+    report = layer3.build_report(run, verdict)
+    assert report["never_approve_approved"] == []
 
 
 def test_the_run_stops_at_exhausted_quota(seeded: ScratchDatabase, app_engine: Engine) -> None:

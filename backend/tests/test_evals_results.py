@@ -386,3 +386,229 @@ def test_layer1_cli_writes_its_report(tmp_path: Path) -> None:
     data = json.loads(report.read_text())
     assert data["passed"] is True
     assert len(data["cases"]) == 63
+
+
+# --- the model comparison (#73) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [([], None), ([5], 5.0), ([9, 1, 5], 5.0), ([4, 1, 3, 2], 2.5), ([100, 300], 200.0)],
+)
+def test_median(values: list[float], expected: float | None) -> None:
+    assert results.median(values) == expected
+
+
+def m_case(
+    seed_id: str,
+    expected: str,
+    final: str | None,
+    *,
+    ms: int | None = 1000,
+    cost: float | None = 0.001,
+    model: str | None = "gemini-x",
+) -> dict[str, Any]:
+    case = l3_case(seed_id, [], expected, final)
+    return {**case, "ms": ms, "cost_usd": cost, "agent_model": model}
+
+
+def m_report(*cases: dict[str, Any], model: str = "gemini-x", status: str = "ok") -> dict[str, Any]:
+    return {**l3_report(*cases, status=status), "agent_model": model, "extract_model": "lite"}
+
+
+def test_a_model_block_counts_correct_actions_median_time_and_cost() -> None:
+    report = m_report(
+        m_case("INV-1", "approve", "approve", ms=1000, cost=0.001),
+        m_case("INV-2", "block", "clarify", ms=4000, cost=0.003),
+        m_case("INV-3", "clarify", "clarify", ms=2000, cost=0.002),
+        m_case("INV-4", "block", "block", ms=3000, cost=0.002),
+    )
+    block = results.model_block(report, commit=COMMIT, run_date=DATE)
+    assert block["agent_model"] == "gemini-x" and block["extract_model"] == "lite"
+    assert (block["invoices"], block["finished"], block["failed"]) == (4, 4, 0)
+    assert (block["final_action_correct"], block["final_action_rate"]) == (3, 0.75)
+    assert block["median_ms"] == 2500  # even count: the mean of the two middle values
+    assert block["cost_usd_per_case"] == 0.002
+
+
+def test_failed_cases_are_counted_apart_from_time_cost_and_accuracy() -> None:
+    report = m_report(
+        m_case("INV-1", "approve", "approve", ms=1000, cost=0.001),
+        m_case("INV-2", "block", None, ms=90_000, cost=0.5),
+        m_case("INV-3", "block", "block", ms=3000, cost=0.003),
+        status="pipeline_errors",
+    )
+    block = results.model_block(report, commit=COMMIT, run_date=DATE)
+    assert (block["finished"], block["failed"], block["status"]) == (2, 1, "pipeline_errors")
+    assert (block["final_action_correct"], block["final_action_rate"]) == (2, 1.0)
+    assert block["median_ms"] == 2000
+    assert block["cost_usd_per_case"] == 0.002
+
+
+def test_a_model_whose_every_case_failed_has_no_numbers() -> None:
+    report = m_report(m_case("INV-1", "block", None), status="pipeline_errors")
+    block = results.model_block(report, commit=COMMIT, run_date=DATE)
+    assert (block["finished"], block["failed"]) == (0, 1)
+    assert block["final_action_rate"] is None
+    assert block["median_ms"] is None and block["cost_usd_per_case"] is None
+
+
+def test_a_case_without_a_price_leaves_the_cost_unknown() -> None:
+    report = m_report(
+        m_case("INV-1", "approve", "approve"), m_case("INV-2", "block", "block", cost=None)
+    )
+    assert results.model_block(report, commit=COMMIT, run_date=DATE)["cost_usd_per_case"] is None
+
+
+def test_cases_answered_by_the_fallback_model_are_counted() -> None:
+    report = m_report(
+        m_case("INV-1", "approve", "approve", model=None),  # clean: the agent did not run
+        m_case("INV-2", "block", "block", model="gemini-lite"),
+        m_case("INV-3", "block", "block"),
+    )
+    assert results.model_block(report, commit=COMMIT, run_date=DATE)["answered_by_other_model"] == 1
+
+
+def test_models_are_kept_per_model_and_survive_layer_updates() -> None:
+    data = results.update(None, "layer1", L1, commit=COMMIT, run_date=DATE)
+    data = results.update_model(
+        data,
+        m_report(m_case("INV-1", "approve", "approve"), model="b"),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    data = results.update_model(
+        data, m_report(m_case("INV-1", "approve", "block"), model="a"), commit=COMMIT, run_date=DATE
+    )
+    assert list(data["models"]) == ["a", "b"]
+    data = results.update(data, "layer3", L3, commit=COMMIT, run_date=DATE)
+    assert list(data["models"]) == ["a", "b"] and "layer1" in data["layers"]
+    again = results.update_model(
+        data,
+        m_report(m_case("INV-1", "approve", "approve"), model="a"),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    assert again["models"]["a"]["final_action_rate"] == 1.0
+    assert again["models"]["b"] == data["models"]["b"]
+
+
+def test_an_incomplete_model_run_keeps_its_previous_block_but_a_first_one_is_written() -> None:
+    first = results.update_model(
+        None, m_report(m_case("INV-1", "approve", "approve")), commit=COMMIT, run_date=DATE
+    )
+    cut = m_report(m_case("INV-1", "approve", "block"), status="quota_exhausted")
+    assert results.update_model(first, cut, commit="new", run_date=DATE) == first
+    only = results.update_model(None, cut, commit=COMMIT, run_date=DATE)
+    assert only["models"]["gemini-x"]["status"] == "quota_exhausted"
+
+
+def test_a_file_without_models_has_no_models_key() -> None:
+    assert "models" not in built()
+
+
+def test_the_real_layer3_report_feeds_a_model_block() -> None:
+    run = layer3.Layer3Run(provider="groq", model="openai/gpt-oss-120b", extract_model="20b")
+    run.cases = [
+        layer3.CaseResult(
+            "INV-2",
+            ["iban_swap"],
+            "block",
+            "pending_approval",
+            final_action="block",
+            ms=1200,
+            cost_usd=0.0004,
+            agent_model="openai/gpt-oss-120b",
+            agent_ran=True,
+        ),
+        layer3.CaseResult(
+            "INV-1",
+            [],
+            "approve",
+            "pending_approval",
+            final_action="approve",
+            ms=800,
+            cost_usd=0.0002,
+        ),
+    ]
+    report = layer3.build_report(run, layer3.evaluate(run))
+    block = results.update_model(None, report, commit=COMMIT, run_date=DATE)["models"][
+        "openai/gpt-oss-120b"
+    ]
+    assert (block["provider"], block["extract_model"], block["median_ms"]) == ("groq", "20b", 1000)
+    assert block["cost_usd_per_case"] == 0.0003 and block["answered_by_other_model"] == 0
+
+
+def test_cli_update_model(tmp_path: Path) -> None:
+    out = tmp_path / "results.json"
+    report = _write(tmp_path / "m.json", m_report(m_case("INV-1", "approve", "approve")))
+    argv = ["update-model", "--results", str(out), "--report", str(report), "--commit", COMMIT]
+    assert results.main([*argv, "--run-date", DATE]) == 0
+    assert json.loads(out.read_text())["models"]["gemini-x"]["run_date"] == DATE
+    missing = ["update-model", "--results", str(out), "--report", str(tmp_path / "no.json")]
+    assert results.main([*missing, "--commit", COMMIT]) == 2
+
+
+def test_the_median_time_rounds_half_up() -> None:
+    report = m_report(
+        m_case("INV-1", "approve", "approve", ms=1000), m_case("INV-2", "block", "block", ms=2001)
+    )
+    assert results.model_block(report, commit=COMMIT, run_date=DATE)["median_ms"] == 1501
+
+
+def test_an_incomplete_layer_run_keeps_the_models_too() -> None:
+    data = results.update_model(
+        None, m_report(m_case("INV-1", "approve", "approve")), commit=COMMIT, run_date=DATE
+    )
+    data = results.update(data, "layer3", L3, commit=COMMIT, run_date=DATE)
+    cut = results.update(data, "layer3", l3_report(status="quota_exhausted"), commit="x")
+    assert cut == data and "models" in cut
+
+
+def test_a_models_change_alone_is_a_change_but_carrying_them_over_is_not() -> None:
+    base = results.update(None, "layer1", L1, commit=COMMIT, run_date=DATE)
+    with_models = results.update_model(
+        base, m_report(m_case("INV-1", "approve", "approve")), commit=COMMIT, run_date=DATE
+    )
+    assert results.changed(base, with_models)
+    carried = results.update(with_models, "layer1", L1, commit="other", run_date="later")
+    assert not results.changed(with_models, carried)
+    slower = results.update_model(
+        with_models,
+        m_report(m_case("INV-1", "approve", "approve", ms=9000)),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    assert results.changed(with_models, slower)
+
+
+def test_the_models_table() -> None:
+    data = results.update_model(
+        None,
+        m_report(
+            m_case("INV-1", "approve", "approve", ms=1500, cost=0.00012),
+            m_case("INV-2", "block", "block", ms=2500, cost=0.00012, model="lite"),
+        ),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    data = results.update_model(
+        data,
+        m_report(m_case("INV-1", "approve", None), model="z", status="pipeline_errors"),
+        commit=COMMIT,
+        run_date=DATE,
+    )
+    table = results.models_markdown(data).splitlines()
+    assert table[2] == "| gemini-x | ok | 2 of 2 (2 run) | 2.0 s | $0.00012 | 1 |"
+    assert table[3] == "| z | pipeline_errors | 0 of 0 (1 run) | not measured | no list price | 0 |"
+    assert results.models_markdown({}) == ""
+
+
+def test_cli_models_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = tmp_path / "results.json"
+    data = results.update_model(
+        None, m_report(m_case("INV-1", "approve", "approve")), commit=COMMIT, run_date=DATE
+    )
+    _write(out, data)
+    assert results.main(["models-table", "--results", str(out)]) == 0
+    assert "| gemini-x | ok |" in capsys.readouterr().out
