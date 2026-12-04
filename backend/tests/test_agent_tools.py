@@ -144,6 +144,11 @@ def test_contract_clauses_are_searched_within_the_invoices_vendor(
     output = _call(tools, "search_contract_clauses", query="change of bank details")
     assert [(c["contract_id"], c["clause_no"]) for c in output["clauses"]] == [("C001", "5.1")]
     assert tools.evidence[0].records == ("C001/5.1",)
+    # The trace (#70): the validated arguments, the start time and the duration are kept.
+    first = tools.evidence[0]
+    assert first.arguments == {"query": "change of bank details"}
+    assert first.started_at is not None and datetime.fromisoformat(first.started_at).tzinfo
+    assert isinstance(first.ms, int) and first.ms >= 0
     # Every seed vendor has the same clauses: V002's invoice only ever sees V002's contract.
     other = _tools(app_engine, owner_engine, "INV-SEED-037")
     hits = _call(other, "search_contract_clauses", query="bank details payment")["clauses"]

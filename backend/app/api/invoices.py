@@ -25,6 +25,7 @@ from app.ingestion.upload import (
 )
 from app.jobs import queue
 from app.review.store import current_proposal_id
+from app.review.trace import Trace, TraceNotReady, load_trace
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -240,3 +241,23 @@ def get_invoice_pdf(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get(
+    "/{invoice_id}/trace",
+    response_model=Trace,
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+def get_invoice_trace(
+    invoice_id: UUID, conn: Annotated[Connection, Depends(get_connection)]
+) -> Trace | JSONResponse:
+    """How the agent reached the newest proposal (#70): rules, tool and model calls in order,
+    refused references and the decision. Public like every read; never the model's name, the
+    prompt or the invoice text. 409 while the run has not finished its agent stage."""
+    try:
+        trace = load_trace(conn, invoice_id)
+    except TraceNotReady:
+        return error_response(409, "not_ready", f"invoice {invoice_id} has no finished run yet")
+    if trace is None:
+        return error_response(404, "not_found", f"invoice {invoice_id} does not exist")
+    return trace
