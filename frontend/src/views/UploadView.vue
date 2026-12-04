@@ -2,15 +2,18 @@
 // Submitting an invoice needs the demo token (T9). The size and type checks here only save a
 // round trip: the server checks again and stays the authority.
 import { computed, nextTick, ref, useId } from "vue";
-import { useRouter } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 
 import { api } from "../api";
 import { ApiError, isUnreachable, userMessage } from "../api/client";
 import TokenField from "../components/TokenField.vue";
 import { useDemoToken } from "../composables/useDemoToken";
 import { useServerHealth } from "../composables/useServer";
+import { ACCESS_RULE, STORIES, samplePdfUrl } from "../lib/stories";
 
 const MAX_BYTES = 2_000_000;
+
+const SAMPLES = STORIES.map((story) => ({ ...story, href: samplePdfUrl(story.seed) }));
 
 const router = useRouter();
 const store = useDemoToken();
@@ -83,11 +86,31 @@ async function submit(): Promise<void> {
         Upload a synthetic supplier invoice and watch it become a case. Never upload a real invoice
         or personal data: this is a public demo.
       </p>
+      <p class="muted" data-testid="access-rule">
+        {{ ACCESS_RULE }} No token? The inbox already holds these same scenarios, processed and
+        ready to read.
+      </p>
+      <p>
+        <RouterLink class="link-target" :to="{ name: 'inbox' }">Read the cases in the inbox</RouterLink>
+      </p>
     </header>
+
+    <section class="panel" aria-labelledby="samples-title" data-testid="samples">
+      <h2 id="samples-title">Try one of these</h2>
+      <p class="small muted">Synthetic invoices made for this demo. Download one, then upload it below.</p>
+      <ul class="samples">
+        <li v-for="sample in SAMPLES" :key="sample.seed">
+          <a class="sample" :href="sample.href" :download="`${sample.seed}.pdf`" data-testid="sample">
+            <span>{{ sample.hook }}</span>
+            <span class="mono small muted">{{ sample.seed }}.pdf</span>
+          </a>
+        </li>
+      </ul>
+    </section>
 
     <section class="panel" aria-labelledby="token-title">
       <h2 id="token-title">1 · Access</h2>
-      <TokenField ref="tokenField" purpose="Uploads need the demo token the project owner handed you." />
+      <TokenField ref="tokenField" :purpose="ACCESS_RULE" />
     </section>
 
     <form class="panel" aria-labelledby="file-title" data-testid="upload-form" @submit.prevent="submit">
@@ -148,6 +171,31 @@ async function submit(): Promise<void> {
 }
 .panel h2 {
   font-size: 20px;
+}
+.samples {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-8);
+}
+.sample {
+  display: grid;
+  gap: var(--space-4);
+  min-height: var(--target);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+.sample:hover {
+  border-color: var(--accent);
+}
+.sample:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .file-input {
   min-height: var(--target);

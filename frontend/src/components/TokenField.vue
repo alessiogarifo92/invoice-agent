@@ -2,6 +2,7 @@
 import { ref, useId } from "vue";
 
 import { useDemoToken } from "../composables/useDemoToken";
+import { DEMO_ACCESS_URL } from "../lib/stories";
 
 defineProps<{ purpose: string }>();
 
@@ -28,6 +29,17 @@ defineExpose({ focus: () => input.value?.focus() });
       <label class="field-label" :for="id">Demo token</label>
       <p :id="`${id}-hint`" class="field-hint">
         {{ purpose }} It stays in this tab only and is sent as a bearer token.
+      </p>
+      <p class="field-hint no-token">
+        No token?
+        <a
+          class="link-target"
+          :href="DEMO_ACCESS_URL"
+          target="_blank"
+          rel="noopener"
+          data-testid="demo-access-link"
+          >How to get one</a
+        >
       </p>
       <div class="token-row">
         <input
