@@ -22,6 +22,7 @@ onMounted(() => health.start());
       <nav class="site-nav" aria-label="Main">
         <RouterLink to="/" class="nav-link">Inbox</RouterLink>
         <RouterLink to="/upload" class="nav-link">Submit an invoice</RouterLink>
+        <RouterLink to="/evaluation" class="nav-link">How it's tested</RouterLink>
       </nav>
     </div>
   </header>
@@ -83,6 +84,7 @@ onMounted(() => health.start());
 }
 .site-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
   margin-left: auto;
 }

@@ -104,6 +104,11 @@ On the live service the agent's default model, `gemini-3.6-flash`, returned 503 
 - `evals/results.json` gains `models`, one block per agent model: status, invoices, finished and failed cases, correct final actions (over finished cases), median time per case (the worker pass, extraction included; failed cases are not timed), and the estimated cost per case. Model blocks are written only when a comparison ran (the daily timing alone would open a results PR every night) and are never compared for regressions; an incomplete run keeps a model's previous block.
 - Cost is an estimate: every eval is billed $0 on the free tier; the block says what the same tokens would cost at the paid tier's list price (`app/evals/pricing.py`, prices checked 2026-12-04 on the official Gemini and Groq pages, including the gemini-3.6-flash discount that ends on 2026-12-31). A model without a list price has no estimate rather than a zero.
 
+### Amendment (#74, 2026-12-04): the evaluation page reads the results at build time
+- `/evaluation` ("How it's tested") imports `evals/results.json` into the bundle at build time: no API call, so the page works while the free API sleeps, and it shows what the last merged results PR committed. A new result reaches the page with the next frontend deploy after that PR merges.
+- The page builds from what is there and never fills gaps: a layer with no result says "Not run", a model comparison that has not run says so, and a case the provider failed counts as "did not finish", not as a miss.
+- The frontend image is now built from the repo root (`docker build -f frontend/Dockerfile .`, `frontend/Dockerfile.dockerignore` lets in only `frontend/` and `evals/results.json`), because the bundle needs that file from outside `frontend/`. Cloudflare Pages already builds from the full repo. Compose's dev `web` service mounts `./evals` read-only for the same reason.
+
 ## Phase 3 — Architecture
 
 Confirmed by the user on 2026-11-10, after one `architect` proposal and one `critic` review (cross-verification Mode A). The user accepted every recommendation below.

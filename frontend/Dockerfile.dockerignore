@@ -1,0 +1,11 @@
+# Context is the repo root (#74): only the frontend and the committed eval results go in.
+*
+!frontend
+!evals/results.json
+frontend/node_modules
+frontend/dist
+frontend/e2e/.results
+frontend/e2e/screenshots
+frontend/playwright-report
+frontend/.env
+frontend/.env.*
