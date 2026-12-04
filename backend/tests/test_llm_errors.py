@@ -91,6 +91,26 @@ def test_gemini_per_day_quota_per_project_blocks_the_whole_provider() -> None:
     assert isinstance(error, QuotaExhausted) and not error.model_scoped
 
 
+def test_gemini_one_per_project_daily_violation_blocks_the_whole_provider() -> None:
+    # A per-model daily violation listed first must not hide a per-project one (#51).
+    body = _gemini_429(
+        "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+        "GenerateRequestsPerDayPerProject-FreeTier",
+    )
+    error = classify_gemini(429, {}, body)
+    assert isinstance(error, QuotaExhausted) and not error.model_scoped
+
+
+def test_gemini_only_per_model_daily_violations_block_only_the_model() -> None:
+    body = _gemini_429(
+        "GenerateRequestsPerMinutePerProject-FreeTier",
+        "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+        "GenerateContentInputTokensPerDayPerProjectPerModel-FreeTier",
+    )
+    error = classify_gemini(429, {}, body)
+    assert isinstance(error, QuotaExhausted) and error.model_scoped
+
+
 def test_gemini_per_day_wins_over_a_per_minute_violation() -> None:
     body = _gemini_429(
         "GenerateRequestsPerMinutePerProjectPerModel-FreeTier",

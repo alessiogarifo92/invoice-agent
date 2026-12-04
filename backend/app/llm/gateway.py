@@ -69,8 +69,9 @@ class GatewayConfigError(ValueError):
 
 
 class _ModelUnavailable(Exception):
-    """The agent model stayed overloaded after its retries and another model of the same
-    provider is next. Deliberately not an LLMError, so the tool loop lets it through."""
+    """The agent model stayed overloaded after its retries, or hit a quota of its own (#51),
+    and another model of the same provider is next. Deliberately not an LLMError, so the tool
+    loop lets it through."""
 
     def __init__(self, cause: LLMError):
         super().__init__(type(cause).__name__)

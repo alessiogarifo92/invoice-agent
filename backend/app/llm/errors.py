@@ -193,20 +193,24 @@ def classify_gemini(status: int, headers: Mapping[str, str], body: Any) -> LLMEr
     if status == 429:
         # Phase 2 amendment: a daily quota is never retried. Gemini names the exhausted quota
         # in QuotaFailure violations, e.g. quotaId GenerateRequestsPerDayPerProjectPerModel.
-        for detail in details:
-            if not str(detail.get("@type", "")).endswith("google.rpc.QuotaFailure"):
-                continue
-            for violation in detail.get("violations", []):
-                if not isinstance(violation, dict):
-                    continue
-                names = f"{violation.get('quotaId', '')} {violation.get('quotaMetric', '')}"
-                if _PER_DAY.search(names):
-                    return QuotaExhausted(
-                        "gemini",
-                        status=status,
-                        period="day",
-                        model_scoped=bool(_PER_MODEL.search(names)),
-                    )
+        # Only that model is out when every daily violation is per model; one per-project
+        # daily violation blocks the whole provider.
+        daily = [
+            names
+            for detail in details
+            if str(detail.get("@type", "")).endswith("google.rpc.QuotaFailure")
+            for violation in detail.get("violations", [])
+            if isinstance(violation, dict)
+            for names in [f"{violation.get('quotaId', '')} {violation.get('quotaMetric', '')}"]
+            if _PER_DAY.search(names)
+        ]
+        if daily:
+            return QuotaExhausted(
+                "gemini",
+                status=status,
+                period="day",
+                model_scoped=all(_PER_MODEL.search(names) for names in daily),
+            )
         # Per-minute: RetryInfo.retryDelay (e.g. "34s") is Gemini's retry-after.
         for detail in details:
             if str(detail.get("@type", "")).endswith("google.rpc.RetryInfo"):

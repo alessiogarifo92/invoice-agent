@@ -628,6 +628,47 @@ def test_a_blocked_agent_model_is_skipped_before_any_request() -> None:
     assert [r.model for r in h.rows()] == [LITE]
 
 
+def test_a_skipped_agent_model_still_restarts_the_tools_once() -> None:
+    restarts: list[int] = []
+    h = Harness(
+        _gemini(_step(ToolCall("p", "propose_payment", {"action": "block"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1), "gemini-3.6-flash")
+    result = h.gateway.run_tools(
+        "agent",
+        "rules",
+        INVOICE_TEXT,
+        [LOOKUP, PROPOSE],
+        {"get_vendor": lambda args: {"name": "Acme"}},
+        "propose_payment",
+        Limits(),
+        on_restart=lambda: restarts.append(1),
+    )
+    assert result.model == LITE and restarts == [1]
+
+
+def test_every_agent_model_blocked_and_no_other_provider_parks_the_invoice() -> None:
+    h = Harness(_gemini(), llm_model_agent_gemini_fallback=LITE)
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1), "gemini-3.6-flash")
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=2), LITE)
+    with pytest.raises(QuotaUnavailable) as info:
+        _tools(h)
+    assert info.value.providers == ["gemini"] and info.value.reason == "providers"
+    assert h.primary.calls == [] and h.rows() == []
+
+
+def test_a_provider_block_wins_over_a_free_fallback_model() -> None:
+    # The provider row is checked before the model row: no model of a blocked provider runs.
+    h = Harness(
+        _gemini(),
+        _groq(_step(ToolCall("g", "propose_payment", {"action": "approve"}))),
+        llm_model_agent_gemini_fallback=LITE,
+    )
+    h.ledger.set_exhausted_until("gemini", NOW + timedelta(hours=1))
+    assert _tools(h).provider == "groq" and h.primary.calls == []
+
+
 def test_a_model_block_that_has_expired_does_not_count() -> None:
     h = Harness(
         _gemini(_step(ToolCall("p", "propose_payment", {"action": "block"}))),
