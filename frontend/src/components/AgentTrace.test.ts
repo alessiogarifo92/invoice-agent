@@ -24,7 +24,7 @@ describe("AgentTrace", () => {
     const wrapper = mount(AgentTrace, { props: { trace: TRACE } });
     expect(wrapper.findAll("[data-testid^='trace-step-']")).toHaveLength(5);
     expect(wrapper.findAll("[data-testid='trace-chip']").map((c) => c.text())).toEqual([
-      "3 of 8 tool calls",
+      "3 of 8 calls",
       "250 ms",
       "110 tokens",
       "$0.00",

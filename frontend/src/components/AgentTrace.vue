@@ -20,7 +20,8 @@ function toggle(number: number): void {
   <div v-if="view" class="trace" data-testid="agent-trace">
     <p class="trace-intro">
       The rules flagged this invoice, so the agent looked things up before proposing. It can only
-      read; every lookup it made is listed here.
+      read. Each lookup whose result it could cite is listed here; sending its proposal counts as
+      one of its calls.
     </p>
     <ul class="trace-chips" aria-label="This run in numbers">
       <li v-for="chip in view.chips" :key="chip" class="trace-chip mono" data-testid="trace-chip">{{ chip }}</li>
@@ -38,7 +39,7 @@ function toggle(number: number): void {
       >
         <span class="step-number" :class="`tone-${step.tone}`" aria-hidden="true">{{ step.number }}</span>
         <div class="step-body">
-          <p class="step-title">
+          <p :id="`trace-title-${step.number}`" class="step-title">
             <span v-if="step.tone === 'refused'" class="refused-label">Refused · </span>{{ step.title }}
           </p>
           <p v-if="step.text" class="step-text">{{ step.text }}</p>
@@ -51,6 +52,7 @@ function toggle(number: number): void {
                 class="detail-toggle"
                 :aria-expanded="open === step.number"
                 :aria-controls="`trace-detail-${step.number}`"
+                :aria-describedby="`trace-title-${step.number}`"
                 data-testid="trace-detail-toggle"
                 @click="toggle(step.number)"
               >
@@ -172,11 +174,12 @@ function toggle(number: number): void {
   overflow-wrap: anywhere;
 }
 .detail-toggle {
-  /* A 44px tall target that does not push the mono line apart: negative margins. */
+  /* A 44px tall target that does not push the mono line apart: negative margins of half the
+     difference between the target and the line height (1.4em, set on .step-meta). */
   display: inline-flex;
   align-items: center;
   min-height: var(--target);
-  margin: -13px 0;
+  margin: calc((1.4em - var(--target)) / 2) 0;
   border: 0;
   padding: 0 var(--space-4);
   background: none;

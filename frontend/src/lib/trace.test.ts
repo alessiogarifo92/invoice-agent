@@ -45,7 +45,7 @@ function trace(steps: TraceStep[], totals: Partial<Trace["totals"]> = {}, agentR
 describe("traceView", () => {
   it("numbers the steps in plain words, records in mono", () => {
     const view = traceView(trace([RULES, MODEL, VENDOR, DECISION]))!;
-    expect(view.chips).toEqual(["2 of 8 tool calls", "4.1 s", "3,530 tokens", "$0.00"]);
+    expect(view.chips).toEqual(["2 of 8 calls", "4.1 s", "3,530 tokens", "$0.00"]);
     expect(view.untimed).toBe(false);
     expect(view.steps.map((s) => [s.number, s.kind, s.tone])).toEqual([
       [1, "rules", "clarify"],
@@ -127,6 +127,60 @@ describe("traceView", () => {
     )!;
     expect(view.chips[3]).toBe("cost not tracked");
     expect(view.steps[1].title).toBe("Used new lookup");
+  });
+
+  it("says a block floor kept a stopped or forged run at Block, and names the set-aside proposal", () => {
+    const stopped = traceView(
+      trace([
+        RULES,
+        { ...DECISION, rule_floor: "block", proposed_action: null, agent_action: "clarify", final_action: "block", stop_reason: "max_tool_calls" },
+      ] as TraceStep[]),
+    )!;
+    expect(stopped.steps[1].text).toContain("the rules' floor kept it at Block");
+    expect(stopped.steps[1].text).toContain("The proposed action is Block.");
+    expect(stopped.steps[1].tone).toBe("block");
+
+    const forged = traceView(
+      trace([
+        RULES,
+        { ...DECISION, rule_floor: "block", proposed_action: "approve", agent_action: "clarify", final_action: "block", stop_reason: "forged_evidence" },
+      ] as TraceStep[]),
+    )!;
+    expect(forged.steps[1].title).toBe("Its proposal was set aside");
+    expect(forged.steps[1].text).toContain("It had proposed Approve.");
+    expect(forged.steps[1].text).toContain("the rules' floor kept it at Block");
+  });
+
+  it.each([
+    ["invalid_proposal", "Stopped without a valid proposal", "did not match the proposal format"],
+    ["timeout", "Stopped without a proposal", "ran out of time"],
+    ["error", "Stopped without a proposal", "model call failed"],
+    ["something_new", "Stopped without a proposal", "stopped without a valid proposal"],
+  ])("words stop reason %s", (reason, title, words) => {
+    const view = traceView(
+      trace([RULES, { ...DECISION, proposed_action: null, agent_action: "clarify", final_action: "clarify", stop_reason: reason }] as TraceStep[]),
+    )!;
+    expect(view.steps[1].title).toBe(title);
+    expect(view.steps[1].text).toContain(words);
+    expect(view.steps[1].text).toContain("The policy gate counted it as Clarify.");
+  });
+
+  it("words a decision with no final action yet", () => {
+    const view = traceView(trace([RULES, { ...DECISION, final_action: null }] as TraceStep[]))!;
+    expect(view.steps[1]).toMatchObject({ title: "Proposed Block", tone: "neutral" });
+    expect(view.steps[1].text).toContain("kept Block");
+  });
+
+  it("does not call a run untimed when only a model call has no time", () => {
+    const view = traceView(trace([RULES, { ...MODEL, ms: null }, VENDOR, DECISION] as TraceStep[]))!;
+    expect(view.untimed).toBe(false);
+    expect(view.steps[1].meta).toBe("model · time not recorded · 1,240 in / 120 out tokens");
+  });
+
+  it("humanises a flag code it has no title for", () => {
+    const view = traceView(trace([{ kind: "rules", floor: "clarify", flags: ["iban_not_current", "brand_new_check"] }, DECISION]))!;
+    expect(view.steps[0].text).not.toContain("brand_new_check");
+    expect(view.steps[0].text).toMatch(/ · .+\.$/);
   });
 
   it("words a floor with no flags", () => {

@@ -473,7 +473,7 @@ test("shows how the agent got here, one detail open at a time", async ({ page },
   await page.goto(IBAN_CASE);
   const section = page.getByTestId("trace-section");
   await expect(section.getByRole("heading", { level: 2 })).toHaveText("How the agent got here");
-  await expect(section.getByTestId("trace-chip")).toHaveText(["4 of 8 tool calls", "4.0 s", "3,530 tokens", "$0.00"]);
+  await expect(section.getByTestId("trace-chip")).toHaveText(["4 of 8 calls", "4.0 s", "3,530 tokens", "$0.00"]);
   const steps = section.locator("li[data-testid^='trace-step-']");
   await expect(steps).toHaveCount(7);
   await expect(steps.first()).toContainText("Rules set the floor at Clarify");

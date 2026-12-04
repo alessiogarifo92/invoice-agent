@@ -45,6 +45,11 @@ const STOPPED: Record<string, string> = {
   forged_evidence: "It cited a reference that none of its lookups returned, so its proposal was set aside.",
 };
 
+const STOPPED_TITLE: Record<string, string> = {
+  forged_evidence: "Its proposal was set aside",
+  invalid_proposal: "Stopped without a valid proposal",
+};
+
 const numberFormat = new Intl.NumberFormat("en-US");
 
 export function formatMs(ms: number | null): string {
@@ -67,9 +72,20 @@ function decisionWords(step: TraceDecisionStep): { title: string; text: string }
   const finalText = final ? ` The proposed action is ${ACTION_LABEL[final]}.` : "";
   if (step.stop_reason !== "completed" || step.proposed_action === null) {
     const why = STOPPED[step.stop_reason ?? ""] ?? "It stopped without a valid proposal.";
+    // The set-aside proposal is kept on purpose: "it proposed Approve citing a reference it
+    // never looked up" is the story this row tells.
+    const had =
+      step.stop_reason === "forged_evidence" && step.proposed_action
+        ? ` It had proposed ${ACTION_LABEL[step.proposed_action]}.`
+        : "";
+    // final = max(floor, Clarify): a floor above Clarify keeps the case there.
+    const gate =
+      final && final !== "clarify"
+        ? ` The policy gate counted it as Clarify; the rules' floor kept it at ${ACTION_LABEL[final]}.`
+        : " The policy gate counted it as Clarify.";
     return {
-      title: step.stop_reason === "forged_evidence" ? "Its proposal was set aside" : "Stopped without a proposal",
-      text: `${why} The policy gate counted it as Clarify.${finalText}`,
+      title: STOPPED_TITLE[step.stop_reason ?? ""] ?? "Stopped without a proposal",
+      text: `${why}${had}${gate}${finalText}`,
     };
   }
   const proposed = ACTION_LABEL[step.proposed_action];
@@ -146,9 +162,10 @@ function stepView(step: TraceStep, number: number): StepView {
 export function traceView(trace: Trace | null): TraceView | null {
   if (!trace || !trace.agent_ran) return null;
   const { totals } = trace;
-  const untimed = trace.steps.some((s) => (s.kind === "tool" || s.kind === "model") && s.ms === null);
+  // Only lookups: the gateway has always timed its model calls.
+  const untimed = trace.steps.some((s) => s.kind === "tool" && s.ms === null);
   const chips = [
-    `${totals.tool_calls} of ${totals.max_tool_calls} tool calls`,
+    `${totals.tool_calls} of ${totals.max_tool_calls} calls`,
     untimed ? `${formatMs(totals.ms)} recorded` : formatMs(totals.ms),
     `${numberFormat.format(totals.input_tokens + totals.output_tokens)} tokens`,
     totals.cost_usd === null ? "cost not tracked" : `$${totals.cost_usd.toFixed(2)}`,
