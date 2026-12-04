@@ -1,10 +1,25 @@
 name: eval-layer3
 
 # Layer 3 (phase 3, "Evals"): the full pipeline (extraction, rules, triage agent, policy gate)
-# with a live LLM on the seed's flagged cases. On demand only, never nightly: a PR that carries
-# the label `eval-l3` (when it is added, and on every push while it stays), or a manual run.
+# with a live LLM on the seed's flagged cases.
+# - Nightly (#72): Layers 1 and 3, written into evals/results.json and compared with the
+#   committed file. When the results move, a PR updates the file (the Evaluation page reads it
+#   at build time); when a layer is worse, the run fails and an issue is opened. CI key, free
+#   tier, $0: one Layer-3 run a day (15 invoices) fits the quota; Layer 2 stays on PRs that touch
+#   extraction (ci.yml). Opening the PR needs the repository setting "Allow GitHub Actions to
+#   create and approve pull requests" (Settings > Actions > General > Workflow permissions).
+# - A PR that carries the label `eval-l3` (when it is added, and on every push while it stays):
+#   results as an artifact only, nothing published, and a headline below the committed file is
+#   reported in the summary, not failed (the Layer-3 gate itself still fails the run).
+# - A manual run: results as an artifact; with `publish`, on main, it opens the PR and the issue
+#   as the nightly does. Otherwise (or on any other branch) it is a dry run that only writes
+#   what it would open into the run summary.
 # A workflow of its own, so that adding a label never re-runs the rest of CI.
 on:
+  schedule:
+    # 08:31 UTC, just after Gemini's free-tier daily reset (midnight Pacific: 08:00 UTC in
+    # winter, 07:00 in summer): 09:31 ora italiana in winter, 10:31 in summer.
+    - cron: "31 8 * * *"
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
@@ -17,6 +32,11 @@ on:
         description: "Same-provider fallback agent model on overload (none: off)"
         required: false
         default: "gemini-3.5-flash-lite"
+      publish:
+        description: "Open the results PR and the regression issue (off: dry run)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -28,16 +48,22 @@ jobs:
     # LLM-backed, so never on a PR from a fork (it must not see the CI key); a label event
     # only counts when the label added is eval-l3 itself.
     if: >-
+      github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       (contains(github.event.pull_request.labels.*.name, 'eval-l3') &&
       (github.event.action != 'labeled' || github.event.label.name == 'eval-l3') &&
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # One run per branch at a time: a newer push cancels the older run's quota spend.
+    # One run per branch and event at a time: a newer push cancels the older PR run's quota
+    # spend; the nightly and a manual run on main never cancel each other.
     concurrency:
-      group: eval-layer3-${{ github.ref }}
-      cancel-in-progress: true
+      group: eval-layer3-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+      worse: ${{ steps.compare.outputs.worse }}
+      layer3_status: ${{ steps.compare.outputs.layer3_status }}
     services:
       postgres:
         image: postgres:16
@@ -68,19 +94,189 @@ jobs:
           version: "0.13.8"
       - run: uv sync --frozen
         working-directory: backend
-      - name: Layer-3 eval
+      - name: Keep the committed results to compare against
+        run: |
+          mkdir -p evals/out
+          cp evals/results.json evals/out/results-before.json 2>/dev/null || true
+      # $0, no database: refreshed with every run so the threat table's "caught by rules" holds.
+      - name: Layer-1 eval
         working-directory: backend
+        run: >-
+          uv run python -m app.evals.layer1 --seed-dir ../data/seed
+          --baseline ../evals/baseline.json --report ../evals/out/layer1-report.json
+      - name: Layer-3 eval
+        id: layer3
+        working-directory: backend
+        # The gate's exit code is kept for the last step: the results are written either way.
         run: |
           if [ -n "$AGENT_MODEL_INPUT" ]; then export LLM_MODEL_AGENT_GEMINI="$AGENT_MODEL_INPUT"; fi
           if [ "$AGENT_FALLBACK_INPUT" != "none" ]; then
             export LLM_MODEL_AGENT_GEMINI_FALLBACK="$AGENT_FALLBACK_INPUT"
           fi
+          set +e
           uv run python -m app.evals.layer3 --seed-dir ../data/seed \
             --report ../evals/out/layer3-report.json
-      - name: Upload the report
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+      - name: Write evals/results.json
+        working-directory: backend
+        run: |
+          uv run python -m app.evals.results update --results ../evals/results.json \
+            --layer 1 --report ../evals/out/layer1-report.json --commit "$GITHUB_SHA"
+          if [ -f ../evals/out/layer3-report.json ]; then
+            uv run python -m app.evals.results update --results ../evals/results.json \
+              --layer 3 --report ../evals/out/layer3-report.json --commit "$GITHUB_SHA"
+          fi
+          cp ../evals/results.json ../evals/out/results.json
+      - name: Compare with the committed results
+        id: compare
+        working-directory: backend
+        run: |
+          set +e
+          uv run python -m app.evals.results compare \
+            --baseline ../evals/out/results-before.json --current ../evals/results.json \
+            --layer 1 --layer 3 --changed-output ../evals/out/changed | tee ../evals/out/compare.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          [ "$code" -le 1 ] || exit "$code"
+          l3=$(jq -r '.status // "none"' ../evals/out/layer3-report.json 2>/dev/null || echo none)
+          echo "worse=$([ "$code" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "changed=$(cat ../evals/out/changed)" >> "$GITHUB_OUTPUT"
+          echo "layer3_status=$l3" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Results compared with the committed evals/results.json"
+            echo '```'
+            cat ../evals/out/compare.txt
+            echo '```'
+            echo "Layer-3 run status: $l3 (an incomplete run keeps the previous Layer-3 block)"
+            echo "changed: $(cat ../evals/out/changed)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: layer3-report
-          path: evals/out/layer3-report.json
+          path: |
+            evals/out/layer1-report.json
+            evals/out/layer3-report.json
+            evals/out/results.json
+            evals/out/compare.txt
           if-no-files-found: warn
+      - name: Fail on the Layer-3 gate or a regression
+        env:
+          LAYER3_EXIT: ${{ steps.layer3.outputs.exit }}
+          WORSE: ${{ steps.compare.outputs.worse }}
+        run: |
+          if [ "$LAYER3_EXIT" != "0" ]; then echo "Layer-3 gate failed (exit $LAYER3_EXIT)"; exit 1; fi
+          if [ "$WORSE" = "true" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "A layer is worse than evals/results.json"; exit 1
+          fi
+
+  # The nightly's (and a manual run's) follow-up: a PR when the results moved, an issue when a
+  # layer got worse. A manual run without `publish` only writes what it would open.
+  publish:
+    needs: eval-layer3
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.eval-layer3.outputs.changed != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Publishing happens from main only: elsewhere the PR would carry that branch's commits.
+      DRY_RUN: ${{ github.ref != 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && !inputs.publish) }}
+      CHANGED: ${{ needs.eval-layer3.outputs.changed }}
+      WORSE: ${{ needs.eval-layer3.outputs.worse }}
+      LAYER3_STATUS: ${{ needs.eval-layer3.outputs.layer3_status }}
+      BRANCH: eval-results/nightly
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: layer3-report
+          path: evals/out
+      - name: Open an issue for a regression
+        if: env.WORSE == 'true'
+        run: |
+          title="Nightly eval regression"
+          {
+            echo "The nightly eval is worse than the committed \`evals/results.json\`."
+            echo
+            echo '```'
+            cat evals/out/compare.txt
+            echo '```'
+            echo
+            echo "Run: $RUN_URL"
+          } > body.md
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: would open or comment on the issue \"$title\":" >> "$GITHUB_STEP_SUMMARY"
+            cat body.md >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          open=$(gh api -X GET search/issues \
+            -f q="repo:$GITHUB_REPOSITORY is:issue is:open in:title \"$title\"" \
+            --jq "[.items[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$open" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$open/comments" -F body=@body.md --jq .html_url
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@body.md --jq .html_url
+          fi
+      # Provider errors or an approved fraud case are not results to publish: the issue covers
+      # the second, and the next good night publishes.
+      - name: Open or update the results PR
+        if: >-
+          env.CHANGED == 'true' &&
+          env.LAYER3_STATUS != 'pipeline_errors' && env.LAYER3_STATUS != 'fraud_approved'
+        run: |
+          cp evals/out/results.json evals/results.json
+          {
+            echo "The nightly eval's results moved; this updates \`evals/results.json\`, which the"
+            echo "Evaluation page reads at build time."
+            echo
+            echo '```'
+            cat evals/out/compare.txt
+            echo '```'
+            echo
+            echo "Run: $RUN_URL"
+          } > body.md
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: would push \`$BRANCH\` and open or update its PR:" >> "$GITHUB_STEP_SUMMARY"
+            cat body.md >> "$GITHUB_STEP_SUMMARY"
+            git diff --stat -- evals/results.json >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add evals/results.json
+          git commit -m "Update evals/results.json from the nightly eval"
+          git push --force origin "$BRANCH"
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:$BRANCH" \
+            --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$open" -F body=@body.md --jq .html_url
+          else
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="Nightly eval results" \
+              -f head="$BRANCH" -f base=main \
+              -F body=@body.md --jq .html_url
+          fi
+      # A night back to the committed results leaves no reason for an open results PR.
+      - name: Close a results PR that no longer applies
+        if: env.CHANGED == 'false'
+        run: |
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:$BRANCH" \
+            --jq '.[0].number // empty')
+          [ -n "$open" ] || exit 0
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: would close PR #$open, the results are back to the committed file." \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/issues/$open/comments" \
+            -f body="Closed: the nightly eval matches the committed results again ($RUN_URL)." >/dev/null
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$open" -f state=closed --jq .html_url

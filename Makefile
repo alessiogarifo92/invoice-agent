@@ -1,4 +1,4 @@
-.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 up migrate seed load-master chart-lint chart-scan kind-up kind-smoke
+.PHONY: verify verify-backend verify-frontend e2e verify-synth eval-l1 eval-l3 eval-results up migrate seed load-master chart-lint chart-scan kind-up kind-smoke
 
 SEED ?= 20261110
 
@@ -36,12 +36,26 @@ verify-synth:
 eval-l1:
 	cd backend && uv run python -m app.evals.layer1 --seed-dir ../data/seed --baseline ../evals/baseline.json
 
-# Layer-3 eval (live LLM, on demand, spends free-tier quota): the full pipeline on the seed's
-# flagged cases in a throwaway database it creates and drops. Needs EVAL_ADMIN_DATABASE_URL (a
-# Postgres URL allowed to CREATE DATABASE) and the LLM_PROVIDER's key, e.g. GEMINI_API_KEY.
-# Exit 1 if a fraud or injection case is approved; exhausted quota passes with a warning.
+# Layer-3 eval (live LLM, free-tier quota; nightly in CI, eval-layer3.yml): the full pipeline on
+# the seed's flagged cases in a throwaway database it creates and drops. Needs
+# EVAL_ADMIN_DATABASE_URL (a Postgres URL allowed to CREATE DATABASE) and the LLM_PROVIDER's
+# key, e.g. GEMINI_API_KEY. Exit 1 if a fraud or injection case is approved; exhausted quota
+# passes with a warning.
 eval-l3:
 	cd backend && uv run python -m app.evals.layer3 --seed-dir ../data/seed --report ../evals/out/layer3-report.json
+
+# evals/results.json (#72) from a fresh Layer-1 run plus whichever Layer-2/3 reports are in
+# evals/out (make eval-l3, or a CI run's artifact). Each layer keeps its own date and commit.
+eval-results:
+	cd backend && uv run python -m app.evals.layer1 --seed-dir ../data/seed \
+		--baseline ../evals/baseline.json --report ../evals/out/layer1-report.json
+	cd backend && for n in 1 2 3; do \
+		report=../evals/out/layer$$n-report.json; \
+		if [ -f $$report ]; then \
+			uv run python -m app.evals.results update --results ../evals/results.json \
+				--layer $$n --report $$report --commit $$(git rev-parse HEAD) || exit 1; \
+		fi; \
+	done
 
 # Regenerates the committed synthetic dataset; the same SEED gives byte-identical files.
 seed:
