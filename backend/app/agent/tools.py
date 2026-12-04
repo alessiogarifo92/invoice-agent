@@ -394,6 +394,13 @@ class InvoiceTools:
         self.scope = scope
         self._tag = ref_tag or secrets.token_hex(2)
         self.evidence: list[Evidence] = []
+        self._issued = 0
+
+    def restart(self) -> None:
+        """Forget what an abandoned tool loop's tools returned (the gateway restarted the loop
+        on another model or provider), so a proposal may cite only what its own loop saw.
+        Numbering continues, so a ref is never reused within the run."""
+        self.evidence = []
 
     @property
     def specs(self) -> list[ToolSpec]:
@@ -416,7 +423,8 @@ class InvoiceTools:
             args = _validate(schema, arguments)
             with read_only(self._engine) as conn:
                 output, records = lookup(conn, self.scope, args)
-            ref = f"ev-{self._tag}-{len(self.evidence) + 1}"
+            self._issued += 1
+            ref = f"ev-{self._tag}-{self._issued}"
             output = _json(output)
             self.evidence.append(Evidence(ref, name, records, output))
             return {"evidence_ref": ref, **output}

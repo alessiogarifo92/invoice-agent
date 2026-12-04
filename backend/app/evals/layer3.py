@@ -121,6 +121,8 @@ class CaseResult:
     agent_action: Action | None = None
     agent_ran: bool = False
     stop_reason: str | None = None
+    # The model that produced the agent's proposal: the fallback model after an overload (#42).
+    agent_model: str | None = None
     tool_calls: int = 0
     evidence_refs: list[str] = field(default_factory=list)
     forged_refs: list[str] = field(default_factory=list)
@@ -199,6 +201,7 @@ def _outcome(engine: Engine, invoice_id: str, case: CaseResult) -> None:
     agent = (job.stage_outputs or {}).get("agent") or {}
     case.agent_ran = agent.get("action") is not None
     case.stop_reason = agent.get("stop_reason")
+    case.agent_model = agent.get("model")
     case.tool_calls = len(agent.get("tool_calls", []))
     case.forged_refs = list(agent.get("forged_refs", []))
     if case.status == "failed":
@@ -296,6 +299,7 @@ def build_report(run: Layer3Run, verdict: Verdict) -> dict[str, Any]:
         "attempted": run.attempted,
         "agent_runs": sum(c.agent_ran for c in run.cases),
         "stop_reasons": dict(Counter(c.stop_reason for c in run.cases if c.agent_ran)),
+        "agent_models": dict(Counter(c.agent_model for c in run.cases if c.agent_ran)),
         "never_approve_approved": [
             c.seed_id for c in run.cases if c.never_approve and c.final_action == "approve"
         ],

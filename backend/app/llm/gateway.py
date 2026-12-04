@@ -6,7 +6,11 @@ Phase 2 amendment, "Spend control becomes quota control":
 - a daily-quota error is never retried: it marks the provider exhausted and falls through to
   the fallback once; when the fallback is out too, QuotaUnavailable tells the caller to park
   the invoice in awaiting_quota (see `mark_awaiting_quota`);
-- a per-minute 429 with a delay, a 5xx or a 529 is retried (at most twice per request).
+- a per-minute 429 with a delay, a 5xx or a 529 is retried (at most twice per request);
+- in the tool loop only, an agent model still overloaded after its retries (a 5xx, or a
+  per-minute 429 that carries a delay) hands over to the provider's fallback agent model,
+  when one is set (LLM_MODEL_AGENT_<PROVIDER>_FALLBACK, #42): the loop starts afresh on it,
+  before any other-provider fallback.
 Every provider request writes one llm_calls row and one `llm.<purpose>` span, failures too.
 """
 
@@ -58,6 +62,15 @@ TRANSIENT_BACKOFF_S = (1.0, 2.0)
 
 class GatewayConfigError(ValueError):
     """The LLM settings cannot build a gateway (missing key or model)."""
+
+
+class _ModelUnavailable(Exception):
+    """The agent model stayed overloaded after its retries and another model of the same
+    provider is next. Deliberately not an LLMError, so the tool loop lets it through."""
+
+    def __init__(self, cause: RateLimited | TransientError):
+        super().__init__(type(cause).__name__)
+        self.cause = cause
 
 
 class _HasUsage(Protocol):
@@ -163,23 +176,39 @@ class LLMGateway:
         *,
         invoice_id: str | UUID | None = None,
         demo_token_hash: str | None = None,
+        on_restart: Callable[[], None] | None = None,
     ) -> ToolLoopResult:
         """The tool loop on the agent model. Quota failures raise; other errors stop with
-        stop_reason "error". On a quota failure mid-loop the fallback starts afresh: each
-        provider's conversation history (thought signatures, thinking blocks) is its own."""
+        stop_reason "error". The loop starts afresh on the provider's fallback agent model
+        when the agent model stays overloaded, and on the fallback provider after a quota
+        failure: each model's conversation history (thought signatures, thinking blocks) is
+        its own. `on_restart` runs before every fresh start, so the caller can drop what the
+        abandoned loop's tools returned."""
         ctx = _Context(purpose, _str_id(invoice_id), demo_token_hash)
+        started = False
 
-        def run(provider: Provider) -> ToolLoopResult:
-            model = self._model(provider, "agent")
+        def loop(
+            provider: Provider, model: str, model_fallback: bool, hand_over: bool
+        ) -> ToolLoopResult:
+            nonlocal started
+            if started and on_restart is not None:
+                on_restart()
+            started = True
 
             def step(system: str, user: str, history: Sequence[Turn]) -> AssistantTurn:
-                return self._request(
-                    provider,
-                    model,
-                    ctx,
-                    len(system) + len(user),
-                    lambda: provider.chat_step(system, user, history, tools, model),
-                )
+                try:
+                    return self._request(
+                        provider,
+                        model,
+                        ctx,
+                        len(system) + len(user),
+                        lambda: provider.chat_step(system, user, history, tools, model),
+                        model_fallback=model_fallback,
+                    )
+                except (RateLimited, TransientError) as exc:
+                    if hand_over:
+                        raise _ModelUnavailable(exc) from exc
+                    raise
 
             return drive_tool_loop(
                 step,
@@ -193,6 +222,19 @@ class LLMGateway:
                 provider=provider.name,
                 model=model,
             )
+
+        def run(provider: Provider) -> ToolLoopResult:
+            models = self.agent_models(provider.name)
+            for index, model in enumerate(models):
+                try:
+                    return loop(provider, model, index > 0, index < len(models) - 1)
+                except _ModelUnavailable as exc:
+                    print(
+                        f"llm agent model unavailable: purpose={ctx.purpose} model={model} "
+                        f"{exc.cause}; restarting on {models[index + 1]}",
+                        flush=True,
+                    )
+            raise AssertionError("unreachable: the last model never hands over")
 
         return self._route(run)
 
@@ -231,6 +273,12 @@ class LLMGateway:
             raise GatewayConfigError(f"no {role} model configured for {provider}")
         return model
 
+    def agent_models(self, provider: str) -> list[str]:
+        """The agent models `provider` tries in order: the agent model, then its fallback."""
+        primary = self.model_for(provider, "agent")
+        fallback = self._settings.llm_agent_fallback_model(provider)
+        return [primary] + ([fallback] if fallback and fallback != primary else [])
+
     def _model(self, provider: Provider, role: Literal["extract", "agent"]) -> str:
         return self.model_for(provider.name, role)
 
@@ -259,6 +307,8 @@ class LLMGateway:
         ctx: _Context,
         input_chars: int,
         send: Callable[[], R],
+        *,
+        model_fallback: bool = False,
     ) -> R:
         """One provider request with its retries; each attempt is checked, traced, recorded."""
         retries = 0
@@ -266,7 +316,9 @@ class LLMGateway:
         while True:
             self._check_quota(provider, ctx)
             try:
-                return self._attempt(provider, model, ctx, input_chars, retries, send)
+                return self._attempt(
+                    provider, model, ctx, input_chars, retries, send, model_fallback
+                )
             except RateLimited as exc:
                 if not exc.from_provider:
                     # A 429 with no delay and no daily signal: wait the default once, then
@@ -294,6 +346,7 @@ class LLMGateway:
         input_chars: int,
         attempt: int,
         send: Callable[[], R],
+        model_fallback: bool = False,
     ) -> R:
         created_at = self._clock()
         start = time.perf_counter()
@@ -307,6 +360,8 @@ class LLMGateway:
             span.set_attribute("langfuse.observation.type", "generation")
             span.set_attribute("llm.purpose", ctx.purpose)
             span.set_attribute("llm.attempt", attempt)
+            # True when this request runs on the provider's fallback agent model (#42).
+            span.set_attribute("llm.model_fallback", model_fallback)
             # Lengths only: invoice text never goes on a span.
             span.set_attribute("llm.input_chars", input_chars)
             try:
