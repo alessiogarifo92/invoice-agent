@@ -61,11 +61,11 @@ const MARK: Record<Cell["state"], string> = { pass: "✓", miss: "✗", none: "�
           <span role="columnheader">Never approved</span>
         </div>
         <div v-for="row in rows" :key="row.type" class="threat" role="row" data-testid="threat">
-          <div class="threat-name" role="rowheader">
-            <span class="threat-title">{{ row.title }}</span>
+          <div class="threat-name">
+            <span class="threat-title" role="rowheader">{{ row.title }}</span>
             <a class="case-link" :href="row.example.href" target="_blank" rel="noopener">
               See case <span class="mono">{{ row.example.id }}</span
-              ><span class="visually-hidden"> (PDF, opens in a new tab)</span>
+              ><span class="visually-hidden"> (on GitHub, opens in a new tab)</span>
             </a>
           </div>
           <div class="cell cell-count" role="cell">
@@ -293,6 +293,8 @@ const MARK: Record<Cell["state"], string> = { pass: "✓", miss: "✗", none: "�
 }
 .misses .case-link {
   color: var(--block);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 /* The model comparison: a real table, scrolling inside its own box if it must. */
@@ -357,7 +359,7 @@ const MARK: Record<Cell["state"], string> = { pass: "✓", miss: "✗", none: "�
     position: relative;
   }
   /* Kept for screen readers (the column headers); each card shows its own labels. */
-  .threat-head {
+  .threat.threat-head {
     position: absolute;
     width: 1px;
     height: 1px;

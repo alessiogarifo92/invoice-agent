@@ -9,3 +9,5 @@ frontend/e2e/screenshots
 frontend/playwright-report
 frontend/.env
 frontend/.env.*
+frontend/Dockerfile
+frontend/Dockerfile.dockerignore

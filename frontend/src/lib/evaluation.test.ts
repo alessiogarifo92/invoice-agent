@@ -115,8 +115,17 @@ describe("threatRows", () => {
     const [row] = threatRows(results({ threats: [failed] }));
     expect(row.agent.state).toBe("none");
     expect(row.agent.text).toBe("Did not finish");
+    expect(row.agent.detail).toBe("No final action was reached (provider error, quota, or skipped).");
     const partly = threat({ final_action_cases: 1, layer3_unfinished: 1 });
     expect(threatRows(results({ threats: [partly] }))[0].agent.detail).toBe("1 of 1 correct. 1 more did not finish.");
+  });
+
+  it("a fraud case that did not finish says so in the never-approved column too", () => {
+    const failed = threat({ final_action_correct: null, final_action_cases: null, layer3_unfinished: 1, never_approved: null });
+    expect(threatRows(results({ threats: [failed] }))[0].neverApproved).toMatchObject({
+      state: "none",
+      text: "Did not finish",
+    });
   });
 
   it("an unknown anomaly type still gets a readable title", () => {
@@ -127,6 +136,34 @@ describe("threatRows", () => {
     const rows = threatRows(resultsFile);
     expect(rows).toHaveLength(resultsFile.threats.length);
     expect(rows.every((r) => !r.title.includes("_"))).toBe(true);
+  });
+
+  // The file is cast to Results, so a field renamed in backend/app/evals/results.py would
+  // otherwise turn every row into "Not run" without a type error.
+  it("the committed results file carries every field the page reads", () => {
+    const threatKeys: (keyof Threat)[] = [
+      "type",
+      "cases",
+      "caught_by_rules",
+      "final_action_correct",
+      "final_action_cases",
+      "layer3_unfinished",
+      "never_approve",
+      "never_approved",
+      "misses",
+      "example",
+    ];
+    for (const t of resultsFile.threats) for (const k of threatKeys) expect(t).toHaveProperty(k);
+    for (const c of resultsFile.cases) {
+      for (const k of ["invoice_id", "anomalies", "expected_action", "rules_action", "final_action"]) {
+        expect(c).toHaveProperty(k);
+      }
+    }
+    for (const layer of Object.values(resultsFile.layers)) {
+      for (const k of ["run_date", "commit", "headline.name", "headline.value", "invoices"]) {
+        expect(layer).toHaveProperty(k);
+      }
+    }
   });
 });
 
@@ -161,7 +198,49 @@ describe("layerTiles", () => {
       }),
     );
     expect(l3.value).toBe("13/14");
-    expect(l3.note).toBe("0 fraud or injection cases approved");
+    expect(l3.note).toBe("0 fraud or injection cases approved; 1 of 15 did not finish");
+  });
+});
+
+describe("layerTiles, Layer 3 runs that did not complete", () => {
+  const l3 = (over: object) =>
+    layerTiles(
+      results({
+        layers: {
+          layer3: {
+            run_date: "2026-12-05T08:40:00+00:00",
+            commit: "c",
+            headline: { name: "final_action_correct", value: null },
+            invoices: 15,
+            finished: 0,
+            status: "quota_exhausted",
+            never_approve_approved: [],
+            ...over,
+          },
+        },
+      }),
+    )[2];
+
+  it("a run that finished nothing says Did not finish, with no fraud count", () => {
+    const tile = l3({});
+    expect(tile.value).toBe("Did not finish");
+    expect(tile.note).toBe("Stopped early: the free daily quota ran out.");
+    expect(tile.note).not.toMatch(/\d/);
+  });
+
+  it("a partial run counts the cases that did not finish", () => {
+    const tile = l3({ headline: { name: "final_action_correct", value: 1 }, finished: 2 });
+    expect(tile.value).toBe("2/2");
+    expect(tile.note).toBe("0 fraud or injection cases approved; 13 of 15 did not finish");
+  });
+
+  it("a layer with no invoice count never prints null", () => {
+    const [, l2] = layerTiles(
+      results({
+        layers: { layer2: { run_date: "2026-11-17T00:52:08+00:00", commit: "b", headline: { name: "f", value: 0.5 }, invoices: null } },
+      }),
+    );
+    expect(l2.note).toBe("Count not recorded");
   });
 });
 
@@ -200,6 +279,20 @@ describe("modelRows", () => {
       cost: "$0.0012",
       note: null,
     });
+  });
+
+  it("puts complete runs first and credits answers the fallback model gave", () => {
+    const rows = modelRows(
+      results({
+        models: {
+          partial: model({ agent_model: "partial", status: "quota_exhausted", invoices: 15, finished: 2, failed: 0, final_action_correct: 2, final_action_rate: 1 }),
+          full: model({ agent_model: "full", final_action_correct: 14, final_action_rate: 14 / 15, answered_by_other_model: 6 }),
+        },
+      }),
+    );
+    expect(rows?.map((r) => r.model)).toEqual(["full", "partial"]);
+    expect(rows?.[0].note).toBe("6 answered by the fallback model.");
+    expect(rows?.[1].note).toBe("Stopped early: the free daily quota ran out.");
   });
 
   it("says what is missing instead of inventing numbers", () => {

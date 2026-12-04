@@ -130,6 +130,13 @@ export interface ThreatRow {
 }
 
 const NOT_RUN: Cell = { state: "none", text: "Not run" };
+// A provider error, the quota running out, or a resend skipped because its original never got
+// through: no final action, so neither a ✓ nor a ✗.
+const DID_NOT_FINISH: Cell = {
+  state: "none",
+  text: "Did not finish",
+  detail: "No final action was reached (provider error, quota, or skipped).",
+};
 
 function rulesCell(threat: Threat): Cell {
   if (threat.caught_by_rules === null) return NOT_RUN;
@@ -144,7 +151,7 @@ function agentCell(threat: Threat, expected: Action | null): Cell {
   const ran = threat.final_action_cases;
   if (threat.final_action_correct === null || !ran) {
     return threat.layer3_unfinished
-      ? { state: "none", text: "Did not finish", detail: "The provider failed before an action was set." }
+      ? DID_NOT_FINISH
       : NOT_RUN;
   }
   const unfinished = threat.layer3_unfinished
@@ -167,7 +174,7 @@ function agentCell(threat: Threat, expected: Action | null): Cell {
 
 function neverApprovedCell(threat: Threat): Cell {
   if (!threat.never_approve) return { state: "none", text: "Not required" };
-  if (threat.never_approved === null) return NOT_RUN;
+  if (threat.never_approved === null) return threat.layer3_unfinished ? DID_NOT_FINISH : NOT_RUN;
   return threat.never_approved
     ? { state: "pass", text: "Never approved" }
     : { state: "miss", text: "Approved" };
@@ -207,33 +214,45 @@ function percent(value: number | null | undefined): string | null {
 
 export function layerTiles(results: Results): Tile[] {
   const { layer1, layer2, layer3 } = results.layers;
-  const l3Value =
-    layer3 && layer3.headline.value !== null && layer3.finished
-      ? `${Math.round(layer3.headline.value * layer3.finished)}/${layer3.finished}`
-      : null;
-  const fraud = layer3?.never_approve_approved?.length ?? 0;
   return [
     {
       layer: 1,
       value: percent(layer1?.headline.value) ?? "Not run",
       label: "Anomalies caught by the rules",
-      note: layer1 ? `${layer1.invoices} invoices, no AI` : "No result yet",
+      note: layer1 ? countNote(layer1.invoices, "invoices, no AI") : "No result yet",
     },
     {
       layer: 2,
       value: percent(layer2?.headline.value) ?? "Not run",
       label: "Fields read correctly from the PDF",
-      note: layer2 ? `${layer2.invoices} invoices` : "No result yet",
+      note: layer2 ? countNote(layer2.invoices, "invoices") : "No result yet",
     },
-    {
-      layer: 3,
-      value: l3Value ?? "Not run",
-      label: "Final actions correct, end to end",
-      note: layer3
-        ? `${fraud} fraud or injection case${fraud === 1 ? "" : "s"} approved`
-        : "Runs nightly; no result yet",
-    },
+    layer3Tile(layer3),
   ];
+}
+
+function countNote(n: number | null | undefined, what: string): string {
+  return typeof n === "number" ? `${n} ${what}` : "Count not recorded";
+}
+
+/** Correct over finished cases; a run that finished nothing says so instead of a number. */
+function layer3Tile(layer3: LayerBlock | undefined): Tile {
+  const tile = { layer: 3 as const, label: "Final actions correct, end to end" };
+  if (!layer3) return { ...tile, value: "Not run", note: "Runs nightly; no result yet" };
+  const finished = layer3.finished ?? 0;
+  const invoices = layer3.invoices ?? finished;
+  if (!finished || layer3.headline.value === null) {
+    const why = (layer3.status && STATUS_NOTE[layer3.status]) || "No case reached a final action.";
+    return { ...tile, value: "Did not finish", note: why };
+  }
+  const fraud = layer3.never_approve_approved?.length ?? 0;
+  const notes = [`${fraud} fraud or injection case${fraud === 1 ? "" : "s"} approved`];
+  if (invoices > finished) notes.push(`${invoices - finished} of ${invoices} did not finish`);
+  return {
+    ...tile,
+    value: `${Math.round(layer3.headline.value * finished)}/${finished}`,
+    note: notes.join("; "),
+  };
 }
 
 /** The newest run date across the layers, or null when the file has none. */
@@ -275,11 +294,21 @@ const STATUS_NOTE: Record<string, string> = {
 export function modelRows(results: Results): ModelRow[] | null {
   const models = Object.values(results.models ?? {});
   if (!models.length) return null;
+  // Complete runs first (an incomplete 2 of 2 is not better than 14 of 15), then accuracy.
+  const complete = (m: ModelBlock) => (m.status === "ok" ? 1 : 0);
   const rate = (m: ModelBlock) => m.final_action_rate ?? -1;
   return [...models]
-    .sort((a, b) => rate(b) - rate(a) || a.agent_model.localeCompare(b.agent_model))
+    .sort(
+      (a, b) =>
+        complete(b) - complete(a) || rate(b) - rate(a) || a.agent_model.localeCompare(b.agent_model),
+    )
     .map((m) => {
-      const notes = [STATUS_NOTE[m.status], m.failed ? `${m.failed} of ${m.invoices} did not finish.` : null];
+      const other = m.answered_by_other_model ?? 0;
+      const notes = [
+        STATUS_NOTE[m.status],
+        m.failed ? `${m.failed} of ${m.invoices} did not finish.` : null,
+        other ? `${other} answered by the fallback model.` : null,
+      ];
       return {
         model: m.agent_model,
         provider: m.provider ? humanise(m.provider) : "Unknown",
