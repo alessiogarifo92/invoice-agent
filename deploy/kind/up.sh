@@ -36,7 +36,7 @@ kubectl config use-context "kind-$CLUSTER" >/dev/null
 
 step "images"
 docker build -q -t invoice-agent-api:kind "$ROOT/backend"
-docker build -q -t invoice-agent-frontend:kind "$ROOT/frontend"
+docker build -q -f "$ROOT/frontend/Dockerfile" -t invoice-agent-frontend:kind "$ROOT"
 docker build -q -f "$ROOT/evals/Dockerfile" --build-arg API_IMAGE=invoice-agent-api:kind \
     -t invoice-agent-eval:kind "$ROOT"
 kind load docker-image --name "$CLUSTER" invoice-agent-api:kind invoice-agent-frontend:kind \

@@ -62,6 +62,8 @@ services:
     working_dir: /app
     volumes:
       - ./frontend:/app
+      # The "How it's tested" page imports ../evals/results.json (#74).
+      - ./evals:/evals:ro
     command: sh -c "npm ci && npm run dev"
     environment:
       VITE_API_URL: http://localhost:8000
@@ -72,7 +74,9 @@ services:
   # docker compose --profile image up --build frontend  ->  http://localhost:8080
   frontend:
     profiles: ["image"]
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
     environment:
       API_URL: http://localhost:8000
     read_only: true
