@@ -219,6 +219,52 @@ def test_invoice_list_shows_the_case_card_fields(anon: TestClient, iban_swap: Ca
         fields["invoice_number"],
     )
     assert (item["total"], item["currency"]) == (fields["total"], fields["currency"])
+    assert item["top_flag"] == "iban_not_current"
+
+
+def test_a_clean_case_card_has_no_top_flag(anon: TestClient, clean: Case) -> None:
+    (item,) = anon.get("/invoices").json()["items"]
+    assert (item["final_action"], item["top_flag"]) == ("approve", None)
+
+
+def test_the_card_flag_is_the_most_severe_of_the_current_run(
+    anon: TestClient, owner_engine: Engine, iban_swap: Case
+) -> None:
+    invoice = iban_swap.invoice_id
+    run_id = scalar(
+        owner_engine, "SELECT run_id FROM proposals WHERE id = :id", id=iban_swap.proposal_id
+    )
+    insert_flag = text(
+        "INSERT INTO flags (invoice_id, run_id, code, severity, created_at) "
+        "VALUES (:inv, :run, :code, :sev, now() - interval '1 hour')"
+    )
+    with owner_engine.begin() as conn:
+        # Raised before the critical flag: only the severity can put the critical first.
+        for code, severity in (("note_x", "info"), ("warn_x", "warning")):
+            conn.execute(
+                insert_flag, {"inv": invoice, "run": run_id, "code": code, "sev": severity}
+            )
+        # An older run's critical flag is not the current proposal's, even if raised first.
+        old_run = conn.execute(
+            text(
+                "INSERT INTO processing_runs (invoice_id, provider, extraction_model, "
+                "prompt_version) VALUES (:inv, 'x', 'x', 'x') RETURNING id"
+            ),
+            {"inv": invoice},
+        ).scalar_one()
+        conn.execute(
+            insert_flag, {"inv": invoice, "run": old_run, "code": "old_critical", "sev": "critical"}
+        )
+    (item,) = anon.get("/invoices").json()["items"]
+    assert item["top_flag"] == "iban_not_current"
+
+    with owner_engine.begin() as conn:
+        conn.execute(
+            text("DELETE FROM flags WHERE run_id = :run AND code = 'iban_not_current'"),
+            {"run": run_id},
+        )
+    (item,) = anon.get("/invoices").json()["items"]
+    assert item["top_flag"] == "warn_x"
 
 
 # --- the demo token --------------------------------------------------------------------------

@@ -76,6 +76,8 @@ class InvoiceCard(BaseModel):
     invoice_number: str | None
     total: str | None
     currency: str | None
+    # The code of the newest proposal's most severe flag; the UI words it. None without one.
+    top_flag: str | None
 
 
 class InvoicePage(BaseModel):
@@ -176,6 +178,7 @@ def list_invoices(
                 invoice_number=i.invoice_number,
                 total=i.total,
                 currency=i.currency,
+                top_flag=i.top_flag,
             )
             for i in items
         ],
