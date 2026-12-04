@@ -21,7 +21,7 @@ import { usePolling } from "../composables/usePolling";
 import { useServerHealth } from "../composables/useServer";
 import { flagTitle, sortFlags, verdictSummary } from "../lib/flags";
 import { ACTION_MEANING } from "../lib/stories";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, formatLocalTime, nextUtcMidnight } from "../lib/format";
 import { ACTION_LABEL, extractionFailed, isTerminal, stageLabel, statusView } from "../lib/status";
 
 const props = defineProps<{ id: string }>();
@@ -185,7 +185,7 @@ const liveStatus = computed(() => {
         <div class="banner" role="status">
           <p class="banner-text">
             <strong>The demo budget for today is used up.</strong> This invoice waits until
-            {{ invoice.job ? formatDateTime(invoice.job.run_after) : "00:00 UTC" }}; every case already
+            {{ formatLocalTime(invoice.job?.run_after ?? nextUtcMidnight(new Date())) }}; every case already
             processed stays fully reviewable.
           </p>
           <button type="button" class="btn" @click="invoicePoll.refresh()">Check again</button>

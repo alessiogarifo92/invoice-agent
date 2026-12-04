@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDateTime, formatMoney, paragraphs, shortHash } from "./format";
+import { formatDateTime, formatLocalTime, formatMoney, nextUtcMidnight, paragraphs, shortHash } from "./format";
 
 describe("formatMoney", () => {
   it("groups thousands without going through a float", () => {
@@ -37,5 +37,49 @@ describe("paragraphs", () => {
   it("splits prose on blank lines and drops empty ones", () => {
     expect(paragraphs("One.\n\n\nTwo\nlines.\n\n")).toEqual(["One.", "Two\nlines."]);
     expect(paragraphs("   ")).toEqual([]);
+  });
+});
+
+describe("nextUtcMidnight", () => {
+  it("is the start of the next UTC day, even from just before or at midnight", () => {
+    expect(nextUtcMidnight(new Date("2026-12-04T10:00:00Z")).toISOString()).toBe("2026-12-05T00:00:00.000Z");
+    expect(nextUtcMidnight(new Date("2026-12-31T23:59:59Z")).toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    expect(nextUtcMidnight(new Date("2026-12-05T00:00:00Z")).toISOString()).toBe("2026-12-06T00:00:00.000Z");
+  });
+});
+
+describe("formatLocalTime", () => {
+  const at = (iso: string) => new Date(iso);
+
+  it("shows the reset in the visitor's zone, never in UTC", () => {
+    const now = at("2026-12-04T10:00:00Z");
+    const reset = nextUtcMidnight(now);
+    expect(formatLocalTime(reset, now, "Europe/Rome")).toBe("tomorrow at 01:00 your time");
+    // West of UTC the same moment is still today.
+    expect(formatLocalTime(reset, now, "America/New_York")).toBe("19:00 your time");
+    expect(formatLocalTime(reset, now, "Asia/Tokyo")).toBe("tomorrow at 09:00 your time");
+    expect(formatLocalTime(reset, now, "UTC")).toBe("tomorrow at 00:00 your time");
+  });
+
+  it("follows a DST change in Europe/Rome (last Sunday of March)", () => {
+    // Before the change: 00:00 UTC is 01:00 CET.
+    const before = at("2026-03-28T12:00:00Z");
+    expect(formatLocalTime(nextUtcMidnight(before), before, "Europe/Rome")).toBe("tomorrow at 01:00 your time");
+    // After it: 00:00 UTC is 02:00 CEST.
+    const after = at("2026-03-29T12:00:00Z");
+    expect(formatLocalTime(nextUtcMidnight(after), after, "Europe/Rome")).toBe("tomorrow at 02:00 your time");
+  });
+
+  it("follows a DST change in America/New_York (first Sunday of November)", () => {
+    const before = at("2026-10-31T12:00:00Z");
+    expect(formatLocalTime(nextUtcMidnight(before), before, "America/New_York")).toBe("20:00 your time");
+    const after = at("2026-11-01T12:00:00Z");
+    expect(formatLocalTime(nextUtcMidnight(after), after, "America/New_York")).toBe("19:00 your time");
+  });
+
+  it("names the date when it is further away, and keeps an unreadable value", () => {
+    const now = at("2026-12-04T10:00:00Z");
+    expect(formatLocalTime("2026-12-07T08:30:00Z", now, "Europe/Rome")).toBe("7 Dec, 09:30 your time");
+    expect(formatLocalTime("not a date", now, "Europe/Rome")).toBe("not a date");
   });
 });

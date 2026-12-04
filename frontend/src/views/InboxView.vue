@@ -12,6 +12,7 @@ import CaseCard from "../components/CaseCard.vue";
 import FilterGroup from "../components/FilterGroup.vue";
 import InboxIntro from "../components/InboxIntro.vue";
 import { usePolling } from "../composables/usePolling";
+import { formatLocalTime, nextUtcMidnight } from "../lib/format";
 import { useServerHealth } from "../composables/useServer";
 import {
   isTerminal,
@@ -121,6 +122,8 @@ const actionOptions = computed(() =>
 
 const visible = computed(() => cards.value.filter((c) => matchesFilter(c, filter.value)));
 const quotaPaused = computed(() => cards.value.some((c) => c.status === "awaiting_quota"));
+// The daily budget resets at 00:00 UTC, shown in the visitor's own time (#60).
+const resumeLabel = computed(() => formatLocalTime(nextUtcMidnight(new Date())));
 const loading = computed(() => polling.data.value === null && polling.error.value === null);
 const failedFirstLoad = computed(() => polling.data.value === null && polling.error.value !== null);
 const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.status)).length);
@@ -141,8 +144,8 @@ const processingCount = computed(() => cards.value.filter((c) => !isTerminal(c.s
 
     <div v-if="quotaPaused" class="banner" role="status" data-testid="quota-banner">
       <p class="banner-text">
-        <strong>The demo budget for today is used up.</strong> Processing is paused until 00:00 UTC;
-        every case already processed stays fully reviewable.
+        <strong>The demo budget for today is used up.</strong> Processing is paused until
+        {{ resumeLabel }}; every case already processed stays fully reviewable.
       </p>
     </div>
 

@@ -23,7 +23,7 @@ const text = computed(() => cardText(props.card));
       data-testid="case-card"
     >
       <span class="case-pill">
-        <ActionPill :action="card.final_action" :fallback="view.short" />
+        <ActionPill :action="card.final_action" :fallback="view.short" :paused="view.state === 'quota'" />
       </span>
       <span class="case-main">
         <span class="case-head">

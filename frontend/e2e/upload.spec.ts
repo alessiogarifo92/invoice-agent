@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
 import { expectTouchTargets, shot } from "./helpers";
-import { CARDS, SEED_PDF, json, mockApi, summaryOf, uuid } from "./mocks";
+import { CARDS, SEED_PDF, json, mockApi, page as pageOf, summaryOf, uuid } from "./mocks";
 
 test("asks for the token, and explains a rejected one (401)", async ({ page }, testInfo) => {
   let auth: string | undefined;
@@ -104,4 +104,20 @@ test("without a token: says what is free, offers the samples and how to get a to
 
   await expectTouchTargets(page);
   await shot(page, testInfo, "upload-samples");
+});
+
+test("warns before the upload when the demo budget is used up, in local time", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/upload");
+  const warning = page.getByTestId("upload-quota");
+  await expect(warning).toContainText("The demo budget for today is used up");
+  await expect(warning).toContainText("your time");
+  await expect(warning).not.toContainText("UTC");
+});
+
+test("no warning when nothing is paused", async ({ page }) => {
+  await mockApi(page, { list: (route) => json(route, 200, pageOf(CARDS.filter((c) => c.status !== "awaiting_quota"))) });
+  await page.goto("/upload");
+  await expect(page.getByText(/waits until the daily reset \(.*your time\)/)).toBeVisible();
+  await expect(page.getByTestId("upload-quota")).toHaveCount(0);
 });

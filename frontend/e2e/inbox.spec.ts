@@ -30,6 +30,11 @@ test("lists every case with its action, status and the synthetic-data notice", a
   await expect(cards.filter({ hasText: "scan-0042.pdf" })).toContainText("Could not be processed");
   // One case is paused by the quota: the budget banner is up.
   await expect(page.getByTestId("quota-banner")).toContainText("demo budget for today is used up");
+  await expect(page.getByTestId("quota-banner")).toContainText("your time");
+  await expect(page.getByTestId("quota-banner")).not.toContainText("UTC");
+  // The paused case's pill carries a clock, not only the word (#60).
+  await expect(cards.filter({ hasText: "Stiffel Logistics" }).getByTestId("pill-clock")).toBeVisible();
+  await expect(page.getByTestId("pill-clock")).toHaveCount(1);
   await expect(page.getByText("Synthetic data", { exact: true })).toBeVisible();
   await expect(page.getByTestId("case-count")).toHaveText(String(CARDS.length));
   await expectTouchTargets(page);

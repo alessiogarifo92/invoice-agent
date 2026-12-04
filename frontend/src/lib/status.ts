@@ -70,7 +70,7 @@ const VIEWS: Record<InvoiceStatus, StatusView> = {
     state: "quota",
     label: "Paused",
     short: "Paused",
-    summary: "Paused: the demo budget is used up. It resumes after 00:00 UTC.",
+    summary: "Paused: the demo budget is used up. It resumes when the daily budget resets.",
     closed: false,
   },
   failed: {
@@ -97,7 +97,7 @@ export function statusView(status: InvoiceStatus, finalAction: Action | null = n
 }
 
 // Polling stops on anything but the worker's own statuses. awaiting_quota waits for hours
-// (until 00:00 UTC), so it stops too and offers a manual check instead.
+// (until the daily reset), so it stops too and offers a manual check instead.
 export function isTerminal(status: InvoiceStatus): boolean {
   return status !== "received" && status !== "processing";
 }
