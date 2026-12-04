@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
 
 import { expectTouchTargets, shot } from "./helpers";
 import { CARDS, SEED_PDF, json, mockApi, summaryOf, uuid } from "./mocks";
@@ -55,7 +56,7 @@ test("uploads a PDF and opens its case, which updates as it is processed", async
   await page.getByLabel("Demo token", { exact: true }).fill("good-token");
   await page.getByRole("button", { name: "Use token" }).click();
   await page.getByTestId("upload-file").setInputFiles(SEED_PDF);
-  await expect(page.getByText("INV-SEED-037.pdf")).toBeVisible();
+  await expect(page.getByTestId("upload-form").getByText("INV-SEED-037.pdf")).toBeVisible();
   await shot(page, testInfo, "upload-ready");
   await page.getByTestId("upload-submit").click();
   await expect(page).toHaveURL(new RegExp(`/invoices/${target.id}\\?uploaded=new`));
@@ -76,4 +77,31 @@ test("refuses a file over 2 MB before sending it", async ({ page }) => {
   await expect(page.getByText("The file is larger than 2 MB.")).toBeVisible();
   await page.getByTestId("upload-submit").click();
   expect(requests.filter((r) => r.method() === "POST")).toHaveLength(0);
+});
+
+test("without a token: says what is free, offers the samples and how to get a token", async ({ page }, testInfo) => {
+  await mockApi(page);
+  await page.goto("/upload");
+  await expect(page.getByTestId("access-rule")).toContainText(
+    "Reading every case is free; uploading and deciding need a demo token.",
+  );
+  await expect(page.getByRole("link", { name: "Read the cases in the inbox" })).toHaveAttribute("href", "/");
+  await expect(page.getByTestId("demo-access-link")).toHaveAttribute(
+    "href",
+    "https://github.com/alessiogarifo92/invoice-agent#demo-access",
+  );
+
+  const samples = page.getByTestId("sample");
+  await expect(samples).toHaveCount(4);
+  await expect(samples.first()).toContainText("A hidden instruction to the AI");
+  // A sample downloads as a real PDF, the same bytes as the synthetic seed.
+  const download = page.waitForEvent("download");
+  await samples.filter({ hasText: "INV-SEED-037" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("INV-SEED-037.pdf");
+  const bytes = readFileSync((await file.path())!);
+  expect(bytes.equals(readFileSync(SEED_PDF))).toBe(true);
+
+  await expectTouchTargets(page);
+  await shot(page, testInfo, "upload-samples");
 });

@@ -68,6 +68,14 @@ The Kubernetes setup below runs on a local kind cluster, so it adds no cost.
 
 A daily-quota error is never retried: the invoice waits in `awaiting_quota` and the UI says the demo budget is used up for today. Groq and Anthropic are optional fallbacks, both off by default.
 
+## Demo access
+
+Reading every case in the [live demo](https://invoice-agent-54f.pages.dev) is free and needs no account: the inbox already holds the bank-account swap, the hidden instruction to the AI, the duplicate and a clean invoice, processed and ready to read.
+
+Uploading an invoice and recording a decision need a **demo token**, because every upload spends the free LLM quota. To ask for one, contact the owner through their [GitHub profile](https://github.com/alessiogarifo92); tokens are handed out by hand and can be revoked at any time. Or run the whole stack yourself with your own token (see [Run it locally](#run-it-locally)).
+
+To try an upload, use one of the synthetic sample PDFs on the Submit page (also in [`data/seed/invoices`](data/seed/invoices)). Never upload a real invoice or personal data.
+
 ## Run it locally
 
 Requirements: Docker, or Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 22.

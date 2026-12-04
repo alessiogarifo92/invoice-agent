@@ -8,6 +8,7 @@ import { ApiError, userMessage } from "../api/client";
 import type { Action, Proposal } from "../api/types";
 import { useDemoToken } from "../composables/useDemoToken";
 import { ACTION_LABEL, ACTION_ORDER } from "../lib/status";
+import { ACCESS_RULE } from "../lib/stories";
 import TokenField from "./TokenField.vue";
 
 const props = defineProps<{ proposal: Proposal; etag: string }>();
@@ -129,7 +130,7 @@ async function submit(): Promise<void> {
       <p v-if="noteError" :id="`${noteId}-error`" class="field-error" role="alert">{{ noteError }}</p>
     </div>
 
-    <TokenField ref="tokenField" purpose="Recording a decision needs the demo token." />
+    <TokenField ref="tokenField" :purpose="ACCESS_RULE" />
 
     <div class="decision-actions">
       <button

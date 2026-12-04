@@ -48,9 +48,7 @@ describe("stories", () => {
 
   it("falls back to the synthetic sample PDF when the inbox lacks the case", () => {
     expect(storyTarget(STORIES[0], [])).toEqual({ kind: "pdf", href: samplePdfUrl("INV-SEED-058") });
-    expect(samplePdfUrl("INV-SEED-058")).toBe(
-      "https://github.com/alessiogarifo92/invoice-agent/blob/main/data/seed/invoices/INV-SEED-058.pdf",
-    );
+    expect(samplePdfUrl("INV-SEED-058")).toBe("/samples/INV-SEED-058.pdf");
   });
 
   it("explains every action in one plain line", () => {

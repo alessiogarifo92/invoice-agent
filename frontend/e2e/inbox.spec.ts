@@ -101,7 +101,7 @@ test("the intro says what the app does, links the stories and explains the actio
   // A story the inbox holds opens its case; one it lacks points to the synthetic sample PDF.
   await expect(stories.filter({ hasText: "INV-SEED-037" })).toHaveAttribute("href", /\/invoices\//);
   const sample = stories.filter({ hasText: "INV-SEED-001" });
-  await expect(sample).toHaveAttribute("href", /data\/seed\/invoices\/INV-SEED-001\.pdf$/);
+  await expect(sample).toHaveAttribute("href", "/samples/INV-SEED-001.pdf");
   await expect(sample).toContainText("sample PDF");
 
   const meanings = page.getByTestId("action-meanings");

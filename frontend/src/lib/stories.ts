@@ -20,11 +20,16 @@ export const ACTION_MEANING: Record<Action, string> = {
   approve: "Fine to pay. This demo never pays anything.",
 };
 
-const SEED_PDFS = "https://github.com/alessiogarifo92/invoice-agent/blob/main/data/seed/invoices/";
-
+// The four seeds are served by the app itself (public/samples, #59): synthetic copies of
+// data/seed/invoices, checked byte for byte by a unit test and again after every build.
 export function samplePdfUrl(seed: string): string {
-  return `${SEED_PDFS}${seed}.pdf`;
+  return `${import.meta.env.BASE_URL}samples/${seed}.pdf`;
 }
+
+/** Where a visitor without a demo token learns how to get one. */
+export const DEMO_ACCESS_URL = "https://github.com/alessiogarifo92/invoice-agent#demo-access";
+
+export const ACCESS_RULE = "Reading every case is free; uploading and deciding need a demo token.";
 
 export type StoryTarget = { kind: "case"; id: string } | { kind: "pdf"; href: string };
 

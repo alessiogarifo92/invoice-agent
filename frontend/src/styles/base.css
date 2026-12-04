@@ -56,6 +56,13 @@ a {
   text-underline-offset: 3px;
 }
 
+/* A text link on its own line that still meets the touch target. */
+.link-target {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+}
+
 .mono {
   font-family: var(--font-mono);
   font-size: 13px;
