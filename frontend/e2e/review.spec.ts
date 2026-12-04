@@ -30,6 +30,7 @@ test("reads a case top to bottom: verdict, evidence pair, gate line, agent, audi
 
   const verdict = page.getByTestId("verdict");
   await expect(verdict.getByRole("heading", { level: 1 })).toHaveText("Block this payment");
+  await expect(verdict.getByTestId("verdict-meaning")).toHaveText("Do not pay: something points to fraud or a duplicate.");
   await expect(verdict).toContainText("never registered for Martin Office Supplies Synthetica GmbH");
 
   const evidence = page.getByTestId("evidence-item").first();
