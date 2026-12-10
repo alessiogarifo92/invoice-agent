@@ -12,7 +12,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from sqlalchemy import Engine, text
 
 from app import llm_ping
-from app.api import audit, invoices, proposals
+from app.api import audit, invoices, proposals, spend
 from app.api.auth import DemoTokenRejected
 from app.api.common import error_response
 from app.config import Settings, get_settings
@@ -143,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(audit.router)
     app.include_router(invoices.router)
     app.include_router(proposals.router)
+    app.include_router(spend.router)
     return app
 
 
