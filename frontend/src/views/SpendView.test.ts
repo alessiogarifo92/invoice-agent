@@ -27,7 +27,7 @@ function totals(approved: string, waiting: string, blocked: string, total: strin
     currency,
     approved: { amount: approved, count: 31 },
     waiting: { amount: waiting, count: 6, decision_count: 4, clarify_count: 2 },
-    blocked: { amount: blocked, count: 3 },
+    blocked: { amount: blocked, count: Number(blocked) === 0 ? 0 : 3 },
     total,
     count: 40,
   };
@@ -206,3 +206,68 @@ describe("SpendView vendor page", () => {
     expect(wrapper.findAll("[data-testid=vendor-invoices] [data-testid=case-card]")).toHaveLength(1);
   });
 });
+
+describe("SpendView on one instance for both routes", () => {
+  it("never shows the previous answer under the new vendor, and shows a failed reload", async () => {
+    respond(spend());
+    const { wrapper, router } = await render();
+    expect(wrapper.find("[data-testid=spend-band]").exists()).toBe(true);
+
+    let release: (value: Spend) => void = () => {};
+    answer = () => new Promise<Spend>((resolve) => (release = resolve));
+    await router.push("/spend/IT00000000002");
+    await flushPromises();
+    // The overview's figures are gone while the vendor's are on their way.
+    expect(wrapper.find("[data-testid=spend-loading]").exists()).toBe(true);
+    expect(wrapper.find("[data-testid=spend-band]").exists()).toBe(false);
+    release(spend({ vendor: "IT00000000002", vendors: [{ ...vendor(2, "8000.00"), name: "Vendor 2" }] }));
+    await flushPromises();
+    expect(wrapper.get("[data-testid=spend-title]").text()).toBe("Vendor 2");
+
+    answer = () => Promise.reject(new ApiError("server", 500, null));
+    await router.push("/spend/IT00000000002?period=2025");
+    await flushPromises();
+    expect(wrapper.get("[data-testid=spend-error]").text()).toContain("The totals could not be loaded");
+  });
+
+  it("lists a vendor's invoices even when none can be added up", async () => {
+    respond(
+      spend({
+        vendor: "IT01",
+        currencies: [],
+        vendors: [],
+        months: [],
+        blocked_flags: {},
+        blocked_invoices: [],
+        blocked_total: 0,
+        invoices: [
+          {
+            id: "inv-9",
+            status: "failed",
+            filename: "x.pdf",
+            created_at: "2026-11-01T09:00:00Z",
+            proposal_id: null,
+            final_action: null,
+            vendor_name: null,
+            invoice_number: null,
+            total: null,
+            currency: null,
+            top_flag: null,
+          },
+        ],
+      }),
+    );
+    const { wrapper } = await render("/spend/IT01");
+    expect(wrapper.find("[data-testid=spend-empty]").exists()).toBe(false);
+    expect(wrapper.get("[data-testid=vendor-nothing-summed]").text()).toContain("None of this vendor's invoices");
+    expect(wrapper.findAll("[data-testid=vendor-invoices] [data-testid=case-card]")).toHaveLength(1);
+  });
+
+  it("ignores a malformed period", async () => {
+    respond(spend());
+    const { wrapper } = await render("/spend?period=");
+    expect(calls.at(-1)).toEqual({ vendor: undefined });
+    expect(wrapper.findAll("[data-testid=period] option").map((o) => o.text())).toEqual(["All dates", "2026"]);
+  });
+});
+

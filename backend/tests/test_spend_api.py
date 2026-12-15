@@ -301,3 +301,33 @@ def test_blocked_list_is_capped_but_counted(owner: Connection, app_engine: Engin
     assert body["blocked_total"] == store.BLOCKED_LIST_LIMIT + 2
     assert body["blocked_flags"] == {"none": store.BLOCKED_LIST_LIMIT + 2}
     assert body["blocked_invoices"][0]["total"] == f"{store.BLOCKED_LIST_LIMIT + 2}.00"
+
+
+def test_years_ignore_the_period(owner: Connection, app_engine: Engine) -> None:
+    _invoice(owner, "approved_for_payment", issue_date="2025-06-01")
+    _invoice(owner, "approved_for_payment", issue_date="2026-06-01")
+    owner.commit()
+    body = _get(app_engine, **{"from": "2026-01-01", "to": "2026-12-31"})
+
+    assert body["years"] == [2026, 2025]  # the choices never shrink to the chosen year
+
+
+def test_rows_never_compare_amounts_across_currencies(
+    owner: Connection, app_engine: Engine
+) -> None:
+    # JPY has the larger number but the smaller grand total stays second: EUR rows come first.
+    _invoice(owner, "approved_for_payment", total="5000.00", currency="EUR")
+    _invoice(owner, "approved_for_payment", vat=BETA, total="4000.00", currency="EUR")
+    _invoice(owner, "blocked", vat=BETA, total="3000.00", currency="EUR", final_action="block")
+    _invoice(owner, "approved_for_payment", vat=UNKNOWN, total="900.00", currency="JPY")
+    _invoice(owner, "blocked", vat=UNKNOWN, total="800.00", currency="JPY", final_action="block")
+    owner.commit()
+    body = _get(app_engine)
+
+    assert [c["currency"] for c in body["currencies"]] == ["EUR", "JPY"]
+    assert [(v["vat_id"], v["currency"]) for v in body["vendors"]] == [
+        (BETA, "EUR"),
+        (ACME, "EUR"),
+        (UNKNOWN, "JPY"),
+    ]
+    assert [b["currency"] for b in body["blocked_invoices"]] == ["EUR", "JPY"]

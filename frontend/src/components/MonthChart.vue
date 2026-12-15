@@ -29,11 +29,12 @@ function partHeight(amount: string, total: string): number {
       <ul class="legend" aria-label="Legend">
         <li v-for="key in BUCKETS" :key="key"><span class="swatch" :class="`seg-${key}`" aria-hidden="true"></span>{{ BUCKET_LABEL[key] }}</li>
       </ul>
-      <button type="button" class="btn btn-quiet" :aria-pressed="asTable" data-testid="chart-toggle" @click="asTable = !asTable">
+      <button v-if="columns.length" type="button" class="btn btn-quiet" :aria-pressed="asTable" data-testid="chart-toggle" @click="asTable = !asTable">
         {{ asTable ? "Show as a chart" : "Show as a table" }}
       </button>
     </div>
-    <div v-if="!asTable" class="columns" role="img" :aria-label="summary">
+    <p v-if="!columns.length" class="muted" data-testid="chart-undated">No dated invoices to place in months.</p>
+    <div v-else-if="!asTable" class="columns" role="img" :aria-label="summary">
       <div v-for="col in columns" :key="col.month" class="col" :title="`${col.label}: ${money(col.totals.total, currency)}`">
         <div class="bar-area"><div class="stack" :style="{ height: `${col.height * 100}%` }">
           <template v-for="key in [...BUCKETS].reverse()" :key="key">

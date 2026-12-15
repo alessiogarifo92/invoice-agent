@@ -25,7 +25,7 @@ function totals(approved: string, waiting: string, blocked: string, currency = "
     currency,
     approved: { amount: approved, count: 2 },
     waiting: { amount: waiting, count: 3, decision_count: 1, clarify_count: 2 },
-    blocked: { amount: blocked, count: 1 },
+    blocked: { amount: blocked, count: toCents(blocked) === 0n ? 0 : 1 },
     total,
     count: 6,
   };
@@ -59,6 +59,10 @@ describe("money", () => {
     expect(compactMoney("950.40", "EUR")).toBe("€950");
     expect(compactMoney("1250000", "USD")).toBe("$1.3M");
     expect(compactMoney("12.00", "CHF")).toBe("12 CHF");
+    // Thresholds on the rounded value: never "€1000" or "€1000k".
+    expect(compactMoney("999.50", "EUR")).toBe("€1k");
+    expect(compactMoney("999950.00", "EUR")).toBe("€1M");
+    expect(compactMoney("-2500.00", "EUR")).toBe("€-2.5k");
   });
 });
 
@@ -103,6 +107,9 @@ describe("the band", () => {
     expect(
       blockedHeadlines([totals("1", "0", "14300", "EUR"), totals("5", "0", "0", "USD"), totals("0", "0", "20", "GBP")]),
     ).toEqual(["€14,300.00 not paid", "£20.00 not paid"]);
+    // A blocked credit note still counts as blocked: the band never says both things.
+    const credit = { ...totals("1", "0", "0"), blocked: { amount: "-200.00", count: 1 } };
+    expect(blockedHeadlines([credit])).toEqual(["-€200.00 not paid"]);
   });
 });
 
@@ -153,6 +160,8 @@ describe("monthColumns", () => {
     expect(columns.map((c) => c.height)).toEqual([0.5, 0, 1]);
     expect(columns[1].totals.total).toBe("0.00");
     expect(monthColumns([], "EUR")).toEqual([]);
+    const negative = monthColumns([month("2026-01", "-5"), month("2026-02", "10")], "EUR");
+    expect(negative.map((c) => c.height)).toEqual([0, 1]);
   });
 });
 

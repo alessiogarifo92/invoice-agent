@@ -202,9 +202,12 @@ def load_spend(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> Spend:
-    """All the page's figures in one short read-only transaction, so they agree."""
+    """All the page's figures in one read-only REPEATABLE READ transaction: every statement
+    sees the same snapshot, so the tiles, ledger and blocked list agree."""
     params = {"vat": vat_id, "date_from": date_from, "date_to": date_to}
+    conn.execution_options(isolation_level="REPEATABLE READ")
     with conn.begin():
+        conn.execute(text("SET TRANSACTION READ ONLY"))
         currencies = [
             CurrencyTotals(row.currency, _sums(row))
             for row in _rows(
@@ -262,7 +265,7 @@ def load_spend(
                 params,
             )
         ]
-        blocked_rows = list(
+        blocked_rows: list[Any] = list(
             _rows(
                 conn,
                 "SELECT c.id, c.vat, c.vendor_name, c.invoice_number, c.issue_date, c.total, "
@@ -273,6 +276,7 @@ def load_spend(
                 params,
             )
         )
+        # Every year of the vendor (or of all vendors), whatever the period: the choices.
         years = [
             int(row.year)
             for row in _rows(
@@ -280,7 +284,7 @@ def load_spend(
                 "SELECT DISTINCT extract(year FROM issue_date) AS year FROM classified "
                 "WHERE issue_date IS NOT NULL AND bucket IN "
                 "('approved', 'decision', 'clarify', 'blocked') ORDER BY 1 DESC",
-                params,
+                {**params, "date_from": None, "date_to": None},
             )
         ]
         invoices: list[VendorInvoice] = []
@@ -313,6 +317,12 @@ def load_spend(
                     params,
                 )
             ]
+
+    # Amounts in different currencies are never compared: rows follow the currencies' order
+    # (largest grand total first), then the amount within their currency.
+    rank = {c.currency: i for i, c in enumerate(currencies)}
+    vendors.sort(key=lambda v: (rank.get(v.currency, len(rank)), -v.sums.total, v.vat_id))
+    blocked_rows.sort(key=lambda r: (rank.get(r.currency, len(rank)), -Decimal(r.total), str(r.id)))
 
     blocked_flags: dict[str, int] = {}
     for row in blocked_rows:

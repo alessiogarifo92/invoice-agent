@@ -33,33 +33,45 @@ const route = useRoute();
 const router = useRouter();
 const health = useServerHealth();
 
-const period = computed(() => (typeof route.query.period === "string" ? route.query.period : "all"));
-
-const polling = usePolling<Spend>(() => api.getSpend({ vendor: props.vatId, ...periodRange(period.value) }), {
-  isDone: () => true,
+const period = computed(() => {
+  const value = route.query.period;
+  return typeof value === "string" && /^\d{4}$/.test(value) ? value : "all";
 });
+
+// One instance serves both routes, so every answer carries the vendor and period it was for:
+// an answer for another key reads as still loading, never as the page now asked for.
+const key = computed(() => `${props.vatId ?? ""}|${period.value}`);
+const errorKey = ref<string | null>(null);
+const polling = usePolling<{ key: string; spend: Spend }>(
+  async () => {
+    const asked = key.value;
+    try {
+      return { key: asked, spend: await api.getSpend({ vendor: props.vatId, ...periodRange(period.value) }) };
+    } catch (err) {
+      errorKey.value = asked;
+      throw err;
+    }
+  },
+  { isDone: () => true },
+);
 onMounted(() => polling.start());
-watch([() => props.vatId, period], () => {
+watch(key, () => {
   showAll.value = false;
   polling.refresh();
 });
-watch(polling.error, (err) => {
+const error = computed(() => (errorKey.value === key.value ? polling.error.value : null));
+watch(error, (err) => {
   if (isUnreachable(err)) health.reportUnreachable();
 });
 
-const data = computed(() => polling.data.value);
-const loading = computed(() => data.value === null && polling.error.value === null);
-const failedFirstLoad = computed(() => data.value === null && polling.error.value !== null);
+const data = computed(() => (polling.data.value?.key === key.value ? polling.data.value.spend : null));
+const loading = computed(() => data.value === null && error.value === null);
+const failedFirstLoad = computed(() => data.value === null && error.value !== null);
 
-// The years offered stay those of "All dates", so choosing one never empties the select.
-const knownYears = ref<number[]>([]);
-watch(data, (d) => {
-  if (d && period.value === "all") knownYears.value = d.years;
-});
+// The API lists every year with invoices whatever the period, so the choices never shrink.
 const periodOptions = computed(() => {
-  const years = new Set([...knownYears.value, ...(data.value?.years ?? [])]);
-  const selected = Number(period.value);
-  if (Number.isInteger(selected)) years.add(selected);
+  const years = new Set(data.value?.years ?? []);
+  if (period.value !== "all") years.add(Number(period.value));
   return periods([...years].sort((a, b) => b - a));
 });
 function setPeriod(value: string): void {
@@ -68,7 +80,10 @@ function setPeriod(value: string): void {
 
 const currencies = computed(() => data.value?.currencies ?? []);
 const single = computed(() => currencies.value.length === 1);
-const empty = computed(() => data.value !== null && currencies.value.length === 0);
+// The vendor page still lists its invoices when none of them can be added up.
+const empty = computed(
+  () => data.value !== null && currencies.value.length === 0 && (!props.vatId || data.value.invoices.length === 0),
+);
 const headlines = computed(() => blockedHeadlines(currencies.value));
 const sentence = computed(() => blockedSentence(data.value?.blocked_flags ?? {}));
 const notCounted = computed(() => (data.value ? excludedSentence(data.value.excluded, data.value.undated) : null));
@@ -118,8 +133,8 @@ function day(iso: string | null): string {
     </div>
 
     <div v-else-if="failedFirstLoad" class="state" role="alert" data-testid="spend-error">
-      <h2>{{ isUnreachable(polling.error.value) ? "Waiting for the server" : "The totals could not be loaded" }}</h2>
-      <p>{{ userMessage(polling.error.value) }} This page retries on its own.</p>
+      <h2>{{ isUnreachable(error) ? "Waiting for the server" : "The totals could not be loaded" }}</h2>
+      <p>{{ userMessage(error) }} This page retries on its own.</p>
       <button type="button" class="btn" @click="polling.refresh()">Try again now</button>
     </div>
 
@@ -133,6 +148,10 @@ function day(iso: string | null): string {
     </div>
 
     <template v-else-if="data">
+      <p v-if="vatId && !currencies.length" class="muted" data-testid="vendor-nothing-summed">
+        None of this vendor's invoices{{ period === "all" ? "" : ` from ${period}` }} can be added up yet.
+        <template v-if="notCounted">{{ notCounted }}</template>
+      </p>
       <section
         v-if="!vatId"
         class="band"
@@ -162,7 +181,7 @@ function day(iso: string | null): string {
           </li>
         </ul>
       </section>
-      <p v-if="notCounted" class="muted" data-testid="not-counted">{{ notCounted }}</p>
+      <p v-if="notCounted && currencies.length" class="muted" data-testid="not-counted">{{ notCounted }}</p>
 
       <section v-if="data.blocked_invoices.length" class="section" aria-labelledby="blocked-title">
         <h2 id="blocked-title">Blocked invoices</h2>
@@ -222,7 +241,7 @@ function day(iso: string | null): string {
         </button>
       </section>
 
-      <section class="section" aria-labelledby="months-title">
+      <section v-if="currencies.length" class="section" aria-labelledby="months-title">
         <h2 id="months-title">By month</h2>
         <div v-for="c in currencies" :key="c.currency" class="month-block">
           <h3 v-if="!single" class="mono">{{ c.currency }}</h3>

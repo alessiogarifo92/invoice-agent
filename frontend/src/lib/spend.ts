@@ -49,11 +49,12 @@ export function money(amount: string, currency: string): string {
 
 /** Short form for the phone ledger line: "€18.4k", "€950", "€1.2M". */
 export function compactMoney(amount: string, currency: string): string {
-  const cents = toCents(amount);
-  const units = Number(cents) / 100;
+  const units = Number(toCents(amount)) / 100;
+  const abs = Math.abs(units);
   let body: string;
-  if (Math.abs(units) >= 1_000_000) body = `${trimZero((units / 1_000_000).toFixed(1))}M`;
-  else if (Math.abs(units) >= 1000) body = `${trimZero((units / 1000).toFixed(1))}k`;
+  // Thresholds on the rounded value, so 999.5 reads "€1k" and 999,950 reads "€1M".
+  if (abs >= 999_950) body = `${trimZero((units / 1_000_000).toFixed(1))}M`;
+  else if (abs >= 999.5) body = `${trimZero((units / 1000).toFixed(1))}k`;
   else body = String(Math.round(units));
   const symbol = SYMBOLS[currency];
   return symbol ? `${symbol}${body}` : `${body} ${currency}`;
@@ -137,10 +138,10 @@ export function blockedSentence(flags: Record<string, number>): string {
   return `${list.charAt(0).toUpperCase()}${list.slice(1)}.`;
 }
 
-/** The headline lines of the band: one per currency with something blocked. */
+/** The headline lines of the band: one per currency with a blocked invoice. */
 export function blockedHeadlines(currencies: SpendTotals[]): string[] {
   return currencies
-    .filter((c) => toCents(c.blocked.amount) > 0n)
+    .filter((c) => c.blocked.count > 0)
     .map((c) => `${money(c.blocked.amount, c.currency)} not paid`);
 }
 
@@ -246,7 +247,8 @@ export function monthColumns<T extends SpendTotals & { month: string }>(
     month: keys[i],
     label: monthLabel(keys[i]),
     totals,
-    height: max > 0n ? Number((toCents(totals.total) * 10000n) / max) / 10000 : 0,
+    // Credit notes can make a month negative: such a month has no column height.
+    height: max > 0n && toCents(totals.total) > 0n ? Number((toCents(totals.total) * 10000n) / max) / 10000 : 0,
   }));
 }
 
