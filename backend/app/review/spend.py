@@ -3,7 +3,9 @@
 Every figure comes from the newest extraction of each invoice (its total, currency, vendor VAT
 id and issue date) and the invoice's status. Amounts are summed per currency and never
 converted. Invoices that cannot be summed (still processing, waiting for quota, failed, or
-without a readable total, currency or vendor) are counted by reason instead.
+without a readable total, currency or vendor) are counted by reason instead. A blocked invoice
+without a readable total is still blocked (#84): it is in the blocked count, flags and list,
+with no amount, and counted apart as "blocked_unreadable"; it is never summed.
 """
 
 from collections.abc import Iterable
@@ -23,7 +25,7 @@ BLOCKED = "blocked"
 SUMMED = (APPROVED, DECISION, CLARIFY, BLOCKED)
 
 # Reasons an invoice is left out of the sums, in the order the page lists them.
-EXCLUDED = ("processing", "awaiting_quota", "failed", "unreadable")
+EXCLUDED = ("processing", "awaiting_quota", "failed", "unreadable", "blocked_unreadable")
 
 BLOCKED_LIST_LIMIT = 50
 VENDOR_INVOICES_LIMIT = 100
@@ -50,6 +52,8 @@ classified AS (
         WHEN status IN ('received', 'processing') THEN 'processing'
         WHEN status = 'awaiting_quota' THEN 'awaiting_quota'
         WHEN status = 'failed' THEN 'failed'
+        WHEN status = 'blocked' AND (total IS NULL OR currency IS NULL OR vat IS NULL)
+            THEN 'blocked_unreadable'
         WHEN total IS NULL OR currency IS NULL OR vat IS NULL THEN 'unreadable'
         WHEN status = 'approved_for_payment' THEN 'approved'
         WHEN status = 'pending_approval' THEN 'decision'
@@ -138,12 +142,12 @@ class MonthTotals:
 class BlockedInvoice:
     invoice_id: UUID
     proposal_id: UUID | None
-    vendor_vat_id: str
+    vendor_vat_id: str | None
     vendor_name: str | None
     invoice_number: str | None
     issue_date: date | None
-    total: Decimal
-    currency: str
+    total: Decimal | None  # None (with currency or VAT id maybe None too): amount unreadable
+    currency: str | None
     top_flag: str | None
 
 
@@ -268,11 +272,12 @@ def load_spend(
         blocked_rows: list[Any] = list(
             _rows(
                 conn,
-                "SELECT c.id, c.vat, c.vendor_name, c.invoice_number, c.issue_date, c.total, "
-                "c.currency, p.id AS proposal_id, f.code AS top_flag, v.name AS record_name "
+                "SELECT c.id, c.bucket, c.vat, c.vendor_name, c.invoice_number, c.issue_date, "
+                "c.total, c.currency, p.id AS proposal_id, f.code AS top_flag, "
+                "v.name AS record_name "
                 f"FROM classified c {_PROPOSAL_AND_FLAG}"
                 "LEFT JOIN vendors v ON v.vat_id = c.vat "
-                "WHERE c.bucket = 'blocked' ORDER BY c.total DESC, c.id",
+                "WHERE c.bucket IN ('blocked', 'blocked_unreadable') ORDER BY c.total DESC, c.id",
                 params,
             )
         )
@@ -319,10 +324,17 @@ def load_spend(
             ]
 
     # Amounts in different currencies are never compared: rows follow the currencies' order
-    # (largest grand total first), then the amount within their currency.
+    # (largest grand total first), then the amount within their currency. Blocked invoices
+    # without a readable amount cannot be ranked and are the most suspicious: they come first.
     rank = {c.currency: i for i, c in enumerate(currencies)}
     vendors.sort(key=lambda v: (rank.get(v.currency, len(rank)), -v.sums.total, v.vat_id))
-    blocked_rows.sort(key=lambda r: (rank.get(r.currency, len(rank)), -Decimal(r.total), str(r.id)))
+
+    def _blocked_key(r: Any) -> tuple[int, int, Decimal, str]:
+        if r.bucket == "blocked_unreadable":
+            return (0, 0, Decimal(0), str(r.id))
+        return (1, rank.get(r.currency, len(rank)), -Decimal(r.total), str(r.id))
+
+    blocked_rows.sort(key=_blocked_key)
 
     blocked_flags: dict[str, int] = {}
     for row in blocked_rows:
@@ -343,8 +355,8 @@ def load_spend(
                 vendor_name=row.record_name or row.vendor_name,
                 invoice_number=row.invoice_number,
                 issue_date=row.issue_date,
-                total=Decimal(row.total),
-                currency=row.currency,
+                total=None if row.bucket == "blocked_unreadable" else Decimal(row.total),
+                currency=None if row.bucket == "blocked_unreadable" else row.currency,
                 top_flag=row.top_flag,
             )
             for row in blocked_rows[:BLOCKED_LIST_LIMIT]

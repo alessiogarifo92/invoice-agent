@@ -54,3 +54,40 @@ test("nothing checked yet shows the empty state", async ({ page }) => {
   await page.goto("/spend");
   await expect(page.getByTestId("spend-empty")).toContainText("Nothing to add up yet");
 });
+
+test("a blocked invoice without a readable amount is listed but never summed (#84)", async ({ page }, testInfo) => {
+  const base = spendFor();
+  const unreadable = {
+    ...base.blocked_invoices[0],
+    invoice_id: "00000000-0000-4000-8000-000000000999",
+    vendor_vat_id: null,
+    vendor_name: null,
+    invoice_number: null,
+    issue_date: null,
+    total: null,
+    currency: null,
+    top_flag: "injection_suspected",
+  };
+  const body = {
+    ...base,
+    excluded: { ...base.excluded, blocked_unreadable: 1 },
+    blocked_flags: { ...base.blocked_flags, injection_suspected: (base.blocked_flags.injection_suspected ?? 0) + 1 },
+    blocked_invoices: [unreadable, ...base.blocked_invoices],
+    blocked_total: base.blocked_total + 1,
+  };
+  await mockApi(page, { spend: (route) => json(route, 200, body) });
+  await page.goto("/spend");
+
+  const band = page.getByTestId("spend-band");
+  await expect(band).toContainText(`Stopped by the checks · ${body.blocked_total} invoices`);
+  await expect(band).toContainText("1 invoice with an unreadable amount");
+  await expect(page.getByTestId("not-counted")).toContainText(
+    "1 blocked without a readable total (listed with the blocked ones)",
+  );
+  const first = page.getByTestId("blocked-list").getByRole("listitem").first();
+  await expect(first).toContainText("Hidden or instruction-like text · unknown vendor");
+  await expect(first).toContainText("amount unreadable");
+  await page.getByTestId("blocked-list").screenshot({
+    path: `../docs/test-evidence/84-spend-blocked-unreadable/blocked-${testInfo.project.name}.png`,
+  });
+});

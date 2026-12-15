@@ -1,6 +1,7 @@
 """GET /spend (#81): totals of the checked invoices, by vendor and by month, read-only and open
 like the inbox. Amounts are decimal strings, summed per currency and never converted."""
 
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Annotated
@@ -56,12 +57,13 @@ class MonthRow(Totals):
 class BlockedRow(BaseModel):
     invoice_id: UUID
     proposal_id: UUID | None
-    vendor_vat_id: str
+    vendor_vat_id: str | None
     vendor_name: str | None
     invoice_number: str | None
     issue_date: date | None
-    total: str
-    currency: str
+    # Both None when the newest extraction has no readable total, currency or VAT id (#84).
+    total: str | None
+    currency: str | None
     # The most severe flag of the newest proposal; the UI words it (flagTitle).
     top_flag: str | None
 
@@ -71,6 +73,8 @@ class Excluded(BaseModel):
     awaiting_quota: int
     failed: int
     unreadable: int
+    # Blocked invoices without a readable total: in the blocked count and list, never summed.
+    blocked_unreadable: int
 
 
 class SpendResponse(BaseModel):
@@ -111,19 +115,39 @@ def _totals(currency: str, sums: store.Sums) -> dict[str, object]:
     }
 
 
+VENDOR_MAX_LENGTH = 40
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _parse_date(value: str | None) -> date | None:
+    """YYYY-MM-DD or nothing; raises ValueError otherwise."""
+    if value is None:
+        return None
+    if not _ISO_DATE.fullmatch(value):
+        raise ValueError(value)
+    return date.fromisoformat(value)
+
+
+# The parameters arrive as plain strings and are checked here, not by FastAPI, so every 422 of
+# this endpoint has the app's {code, message} shape (#84).
 @router.get("", response_model=SpendResponse, responses={422: {"model": ErrorResponse}})
 def get_spend(
     conn: Annotated[Connection, Depends(get_connection)],
-    vendor: Annotated[str | None, Query(max_length=40)] = None,
-    date_from: Annotated[date | None, Query(alias="from")] = None,
-    date_to: Annotated[date | None, Query(alias="to")] = None,
+    vendor: Annotated[str | None, Query(description="A VAT id")] = None,
+    raw_from: Annotated[str | None, Query(alias="from", description="YYYY-MM-DD")] = None,
+    raw_to: Annotated[str | None, Query(alias="to", description="YYYY-MM-DD")] = None,
 ) -> SpendResponse | JSONResponse:
     """Spend per bucket, vendor and month for invoices issued in [from, to] (both optional);
     `vendor` (a VAT id, spaces and dashes ignored) narrows everything to one vendor and adds
     its invoices."""
     vat = compact_id(vendor) if vendor is not None else None
-    if vendor is not None and not vat:
+    if vendor is not None and (len(vendor) > VENDOR_MAX_LENGTH or not vat):
         return error_response(422, "invalid_vendor", "The vendor must be a VAT id.")
+    try:
+        date_from = _parse_date(raw_from)
+        date_to = _parse_date(raw_to)
+    except ValueError:
+        return error_response(422, "invalid_period", "Dates must be written as YYYY-MM-DD.")
     if date_from is not None and date_to is not None and date_from > date_to:
         return error_response(422, "invalid_period", "The period starts after it ends.")
     data = store.load_spend(conn, vat_id=vat, date_from=date_from, date_to=date_to)
@@ -154,7 +178,7 @@ def get_spend(
                 vendor_name=b.vendor_name,
                 invoice_number=b.invoice_number,
                 issue_date=b.issue_date,
-                total=money(b.total),
+                total=money(b.total) if b.total is not None else None,
                 currency=b.currency,
                 top_flag=b.top_flag,
             )

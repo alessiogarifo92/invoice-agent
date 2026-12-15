@@ -222,12 +222,13 @@ export interface SpendMonth extends SpendTotals {
 export interface SpendBlocked {
   invoice_id: string;
   proposal_id: string | null;
-  vendor_vat_id: string;
+  vendor_vat_id: string | null;
   vendor_name: string | null;
   invoice_number: string | null;
   issue_date: string | null;
-  total: string;
-  currency: string;
+  /** Both null when the invoice's total, currency or VAT id could not be read (#84). */
+  total: string | null;
+  currency: string | null;
   top_flag: string | null;
 }
 
@@ -236,6 +237,8 @@ export interface SpendExcluded {
   awaiting_quota: number;
   failed: number;
   unreadable: number;
+  /** Blocked invoices without a readable total: in the blocked count and list, never summed. */
+  blocked_unreadable: number;
 }
 
 export interface Spend {
