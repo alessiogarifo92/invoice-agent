@@ -163,6 +163,23 @@ describe("SpendView overview", () => {
     expect(rows[1].text()).toContain("€9,900.00");
   });
 
+  it("offers the vendor ledger as a CSV named after the period", async () => {
+    respond(spend());
+    const { wrapper } = await render("/spend?period=2026");
+    const link = wrapper.get("[data-testid=csv-link]");
+    expect(link.attributes("download")).toBe("invoice-agent-spend-2026.csv");
+    const csv = decodeURIComponent(link.attributes("href")!.replace(/^data:text\/csv;charset=utf-8,/, ""));
+    const lines = csv.replace(/^\uFEFF/, "").split("\r\n");
+    expect(lines[0]).toMatch(/^vendor_name,vat_id,/);
+    expect(lines).toHaveLength(12); // header, all 10 vendors (not only the top 8), final line end
+  });
+
+  it("offers no CSV when there is nothing to export", async () => {
+    respond(spend({ currencies: [], vendors: [], months: [], blocked_flags: {}, blocked_invoices: [], blocked_total: 0 }));
+    const { wrapper } = await render();
+    expect(wrapper.find("[data-testid=csv-link]").exists()).toBe(false);
+  });
+
   it("says nothing is blocked with the approve band", async () => {
     respond(
       spend({ currencies: [totals("10.00", "0.00", "0.00", "10.00")], blocked_flags: {}, blocked_invoices: [], blocked_total: 0 }),
