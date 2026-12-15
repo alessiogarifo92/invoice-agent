@@ -91,3 +91,19 @@ test("a blocked invoice without a readable amount is listed but never summed (#8
     path: `../docs/test-evidence/84-spend-blocked-unreadable/blocked-${testInfo.project.name}.png`,
   });
 });
+
+test("the vendor ledger downloads as CSV (#88)", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/spend");
+  const link = page.getByTestId("csv-link");
+  await expect(link).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+  expect(download.suggestedFilename()).toBe("invoice-agent-spend-all.csv");
+  const path = await download.path();
+  const text = (await import("node:fs")).readFileSync(path, "utf8").replace(/^﻿/, "");
+  const lines = text.split("\r\n");
+  expect(lines[0]).toBe(
+    "vendor_name,vat_id,known_vendor,currency,approved_amount,approved_count,waiting_amount,waiting_count,blocked_amount,blocked_count,total_amount,total_count",
+  );
+  expect(lines.length - 2).toBe(spendFor().vendors.length);
+});

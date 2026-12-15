@@ -11,6 +11,7 @@ import type { Spend } from "../api/types";
 import CaseCard from "../components/CaseCard.vue";
 import MonthChart from "../components/MonthChart.vue";
 import SplitBar from "../components/SplitBar.vue";
+import { csvFileName, csvHref, vendorLedgerCsv } from "../lib/csv";
 import { usePolling } from "../composables/usePolling";
 import { useServerHealth } from "../composables/useServer";
 import { flagTitle } from "../lib/flags";
@@ -96,6 +97,13 @@ const ledger = computed(() => (showAll.value ? [...ranking.value.shown, ...ranki
 // The vendor page's heading: the record name, else as printed, else the VAT id.
 const vendorRow = computed(() => data.value?.vendors[0] ?? null);
 const title = computed(() => (props.vatId ? (vendorRow.value ? vendorName(vendorRow.value) : props.vatId) : "Spend by vendor"));
+// The ledger as CSV, from the answer on screen (#88); no link when there is nothing to export.
+const csv = computed(() => {
+  const vendors = data.value?.vendors ?? [];
+  if (!vendors.length) return null;
+  return { href: csvHref(vendorLedgerCsv(vendors)), name: csvFileName(period.value, props.vatId) };
+});
+
 const periodQuery = computed(() => (period.value === "all" ? {} : { period: period.value }));
 
 function day(iso: string | null): string {
@@ -115,12 +123,15 @@ function day(iso: string | null): string {
             <template v-if="vendorRow && !vendorRow.known"> · not in the vendor records</template>
           </p>
         </div>
-        <label class="field period">
-          <span class="field-label">Period</span>
-          <select class="input" :value="period" data-testid="period" @change="setPeriod(($event.target as HTMLSelectElement).value)">
-            <option v-for="p in periodOptions" :key="p.value" :value="p.value">{{ p.label }}</option>
-          </select>
-        </label>
+        <div class="period-box">
+          <label class="field period">
+            <span class="field-label">Period</span>
+            <select class="input" :value="period" data-testid="period" @change="setPeriod(($event.target as HTMLSelectElement).value)">
+              <option v-for="p in periodOptions" :key="p.value" :value="p.value">{{ p.label }}</option>
+            </select>
+          </label>
+          <a v-if="csv && !loading" class="csv-link" :href="csv.href" :download="csv.name" data-testid="csv-link">Download CSV</a>
+        </div>
       </div>
       <p class="muted">
         Synthetic invoices only, by what the checks and the reviewer did with them. Each currency is
@@ -296,6 +307,17 @@ function day(iso: string | null): string {
 }
 .period {
   min-width: 160px;
+}
+.period-box {
+  display: grid;
+  gap: var(--space-4);
+  justify-items: start;
+}
+.csv-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
 }
 .band {
   display: grid;
