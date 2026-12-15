@@ -138,11 +138,19 @@ export function blockedSentence(flags: Record<string, number>): string {
   return `${list.charAt(0).toUpperCase()}${list.slice(1)}.`;
 }
 
-/** The headline lines of the band: one per currency with a blocked invoice. */
-export function blockedHeadlines(currencies: SpendTotals[]): string[] {
-  return currencies
+/** The headline lines of the band: one per currency with a blocked invoice, then one for the
+ * blocked invoices whose amount could not be read. */
+export function blockedHeadlines(currencies: SpendTotals[], unreadable = 0): string[] {
+  const lines = currencies
     .filter((c) => c.blocked.count > 0)
     .map((c) => `${money(c.blocked.amount, c.currency)} not paid`);
+  if (unreadable > 0) lines.push(`${invoices(unreadable)} with an unreadable amount`);
+  return lines;
+}
+
+/** A blocked row's amount: the total, or "amount unreadable" when it could not be read. */
+export function blockedAmount(total: string | null, currency: string | null): string {
+  return total !== null && currency !== null ? money(total, currency) : "amount unreadable";
 }
 
 const EXCLUDED_WORDS: [keyof SpendExcluded, string][] = [
@@ -150,6 +158,7 @@ const EXCLUDED_WORDS: [keyof SpendExcluded, string][] = [
   ["awaiting_quota", "waiting for today's demo budget"],
   ["failed", "could not be processed"],
   ["unreadable", "without a readable total, currency or vendor"],
+  ["blocked_unreadable", "blocked without a readable total (listed with the blocked ones)"],
 ];
 
 /** Which invoices the sums leave out and why; null when none. */

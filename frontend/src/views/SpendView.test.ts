@@ -43,7 +43,7 @@ function spend(overrides: Partial<Spend> = {}): Spend {
     date_from: null,
     date_to: null,
     currencies: [totals("74931.75", "9380.50", "14300.00", "98612.25")],
-    excluded: { processing: 1, awaiting_quota: 0, failed: 1, unreadable: 0 },
+    excluded: { processing: 1, awaiting_quota: 0, failed: 1, unreadable: 0, blocked_unreadable: 0 },
     undated: 0,
     vendors: Array.from({ length: 10 }, (_, i) => vendor(i, `${(10 - i) * 1000}.00`)),
     months: [{ ...totals("100.00", "0.00", "50.00", "150.00"), month: "2026-01" }],
@@ -120,6 +120,47 @@ describe("SpendView overview", () => {
     expect(wrapper.findAll("[data-testid=ledger-row]")).toHaveLength(10);
     expect(wrapper.find("[data-testid=more-vendors]").exists()).toBe(false);
     expect(wrapper.get("[data-testid=ledger-row]").attributes("href")).toBe("/spend/IT00000000000");
+  });
+
+  it("counts a blocked invoice whose amount could not be read, without summing it", async () => {
+    const readable = spend().blocked_invoices[0];
+    respond(
+      spend({
+        currencies: [totals("10.00", "0.00", "9900.00", "9910.00")],
+        excluded: { processing: 0, awaiting_quota: 0, failed: 0, unreadable: 0, blocked_unreadable: 1 },
+        blocked_flags: { injection_suspected: 1, iban_not_current: 1 },
+        blocked_invoices: [
+          {
+            ...readable,
+            invoice_id: "inv-2",
+            vendor_vat_id: null,
+            vendor_name: null,
+            invoice_number: null,
+            issue_date: null,
+            total: null,
+            currency: null,
+            top_flag: "injection_suspected",
+          },
+          readable,
+        ],
+        blocked_total: 2,
+      }),
+    );
+    const { wrapper } = await render();
+
+    const band = wrapper.get("[data-testid=spend-band]");
+    expect(band.text()).toContain("Stopped by the checks · 2 invoices");
+    expect(band.text()).toContain("€9,900.00 not paid");
+    expect(band.text()).toContain("1 invoice with an unreadable amount");
+    expect(wrapper.get("[data-testid=not-counted]").text()).toBe(
+      "Not counted: 1 blocked without a readable total (listed with the blocked ones).",
+    );
+    const rows = wrapper.get("[data-testid=blocked-list]").findAll("li");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain("Hidden or instruction-like text · unknown vendor");
+    expect(rows[0].text()).toContain("amount unreadable");
+    expect(rows[0].find(".blocked-unreadable").exists()).toBe(true);
+    expect(rows[1].text()).toContain("€9,900.00");
   });
 
   it("says nothing is blocked with the approve band", async () => {

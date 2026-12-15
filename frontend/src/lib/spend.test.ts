@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SpendMonth, SpendTotals, SpendVendor } from "../api/types";
 import {
+  blockedAmount,
   blockedHeadlines,
   blockedSentence,
   compactMoney,
@@ -111,17 +112,36 @@ describe("the band", () => {
     const credit = { ...totals("1", "0", "0"), blocked: { amount: "-200.00", count: 1 } };
     expect(blockedHeadlines([credit])).toEqual(["-€200.00 not paid"]);
   });
+
+  it("adds a line for blocked invoices whose amount could not be read", () => {
+    expect(blockedHeadlines([totals("1", "0", "14300", "EUR")], 2)).toEqual([
+      "€14,300.00 not paid",
+      "2 invoices with an unreadable amount",
+    ]);
+    expect(blockedHeadlines([], 1)).toEqual(["1 invoice with an unreadable amount"]);
+  });
+});
+
+describe("blockedAmount", () => {
+  it("prints the total, or says it could not be read", () => {
+    expect(blockedAmount("9900.00", "EUR")).toBe("€9,900.00");
+    expect(blockedAmount(null, null)).toBe("amount unreadable");
+    expect(blockedAmount("10.00", null)).toBe("amount unreadable");
+  });
 });
 
 describe("excludedSentence", () => {
   it("names what is left out and why", () => {
-    expect(excludedSentence({ processing: 1, awaiting_quota: 0, failed: 1, unreadable: 0 }, 0)).toBe(
+    expect(excludedSentence({ processing: 1, awaiting_quota: 0, failed: 1, unreadable: 0, blocked_unreadable: 0 }, 0)).toBe(
       "Not counted: 1 still being checked and 1 could not be processed.",
     );
-    expect(excludedSentence({ processing: 0, awaiting_quota: 0, failed: 0, unreadable: 0 }, 2)).toBe(
+    expect(excludedSentence({ processing: 0, awaiting_quota: 0, failed: 0, unreadable: 0, blocked_unreadable: 0 }, 2)).toBe(
       "2 invoices without an issue date are in the totals but not in the months.",
     );
-    expect(excludedSentence({ processing: 0, awaiting_quota: 0, failed: 0, unreadable: 0 }, 0)).toBeNull();
+    expect(excludedSentence({ processing: 0, awaiting_quota: 0, failed: 0, unreadable: 0, blocked_unreadable: 0 }, 0)).toBeNull();
+    expect(excludedSentence({ processing: 0, awaiting_quota: 0, failed: 0, unreadable: 1, blocked_unreadable: 2 }, 0)).toBe(
+      "Not counted: 1 without a readable total, currency or vendor and 2 blocked without a readable total (listed with the blocked ones).",
+    );
   });
 });
 

@@ -15,6 +15,7 @@ import { usePolling } from "../composables/usePolling";
 import { useServerHealth } from "../composables/useServer";
 import { flagTitle } from "../lib/flags";
 import {
+  blockedAmount,
   blockedHeadlines,
   blockedSentence,
   excludedSentence,
@@ -84,7 +85,7 @@ const single = computed(() => currencies.value.length === 1);
 const empty = computed(
   () => data.value !== null && currencies.value.length === 0 && (!props.vatId || data.value.invoices.length === 0),
 );
-const headlines = computed(() => blockedHeadlines(currencies.value));
+const headlines = computed(() => blockedHeadlines(currencies.value, data.value?.excluded.blocked_unreadable ?? 0));
 const sentence = computed(() => blockedSentence(data.value?.blocked_flags ?? {}));
 const notCounted = computed(() => (data.value ? excludedSentence(data.value.excluded, data.value.undated) : null));
 
@@ -191,8 +192,8 @@ function day(iso: string | null): string {
               <span class="blocked-n mono" aria-hidden="true">{{ i + 1 }}</span>
               <span class="blocked-main">
                 <span class="blocked-head">
-                  <span class="blocked-title">{{ b.top_flag ? flagTitle(b.top_flag) : "Blocked" }} · {{ b.vendor_name ?? b.vendor_vat_id }}</span>
-                  <span class="mono blocked-amount">{{ money(b.total, b.currency) }}</span>
+                  <span class="blocked-title">{{ b.top_flag ? flagTitle(b.top_flag) : "Blocked" }} · {{ b.vendor_name ?? b.vendor_vat_id ?? "unknown vendor" }}</span>
+                  <span class="mono blocked-amount" :class="{ 'blocked-unreadable': b.total === null }">{{ blockedAmount(b.total, b.currency) }}</span>
                 </span>
                 <span class="mono blocked-meta">{{ b.top_flag ?? "no_flag" }} · {{ b.invoice_number ?? "no number" }} · {{ day(b.issue_date) }}</span>
               </span>
@@ -200,7 +201,7 @@ function day(iso: string | null): string {
           </li>
         </ol>
         <p v-if="data.blocked_total > data.blocked_invoices.length" class="muted small">
-          The {{ data.blocked_invoices.length }} largest of {{ data.blocked_total }} blocked invoices.
+          {{ data.blocked_invoices.length }} of {{ data.blocked_total }} blocked invoices: unreadable amounts first, then the largest.
         </p>
       </section>
 
@@ -438,6 +439,11 @@ function day(iso: string | null): string {
 }
 .blocked-amount {
   font-weight: 600;
+}
+.blocked-unreadable {
+  font-family: inherit;
+  font-style: italic;
+  color: var(--muted);
 }
 .blocked-meta {
   font-size: 13px;

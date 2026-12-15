@@ -147,7 +147,13 @@ def test_buckets_sum_per_status_and_exclusions_are_counted(
     assert eur["blocked"] == {"amount": "9500.00", "count": 2}
     assert eur["total"] == "11090.75"
     assert eur["count"] == 6
-    assert body["excluded"] == {"processing": 1, "awaiting_quota": 1, "failed": 1, "unreadable": 1}
+    assert body["excluded"] == {
+        "processing": 1,
+        "awaiting_quota": 1,
+        "failed": 1,
+        "unreadable": 1,
+        "blocked_unreadable": 0,
+    }
     assert body["undated"] == 0
     assert body["years"] == [2026]
     assert body["invoices"] == []  # only with a vendor filter
@@ -282,13 +288,57 @@ def test_empty_database(app_engine: Engine) -> None:
     [
         ({"vendor": " - "}, "invalid_vendor"),
         ({"from": "2026-05-01", "to": "2026-04-01"}, "invalid_period"),
+        ({"vendor": "IT" + "1" * 39}, "invalid_vendor"),
+        ({"from": "yesterday"}, "invalid_period"),
+        ({"to": "2026-02-30"}, "invalid_period"),
+        ({"from": "20260101"}, "invalid_period"),
+        ({"to": "2026-1-1"}, "invalid_period"),
     ],
 )
 def test_bad_parameters(app_engine: Engine, params: dict[str, str], code: str) -> None:
     with api_client(app_engine) as client:
         response = client.get("/spend", params=params)
     assert response.status_code == 422
-    assert response.json()["code"] == code
+    body = response.json()
+    assert body["code"] == code and body["message"]
+    assert "detail" not in body
+
+
+def test_blocked_without_a_readable_total_is_blocked_but_never_summed(
+    owner: Connection, app_engine: Engine
+) -> None:
+    readable = _invoice(owner, "blocked", total="70.00", final_action="block")
+    no_total = _invoice(
+        owner,
+        "blocked",
+        total=None,
+        final_action="block",
+        flags=(("injection_suspected", "critical"),),
+    )
+    no_vat = _invoice(owner, "blocked", vat=None, final_action="block")
+    no_currency = _invoice(owner, "blocked", currency=None, final_action="block")
+    owner.commit()
+    body = _get(app_engine)
+
+    assert body["blocked_total"] == 4
+    assert body["blocked_flags"] == {"injection_suspected": 1, "none": 3}
+    assert body["excluded"]["blocked_unreadable"] == 3
+    assert body["excluded"]["unreadable"] == 0
+    # Only the readable one is summed, in its currency, tiles and vendors alike.
+    (eur,) = body["currencies"]
+    assert eur["blocked"] == {"amount": "70.00", "count": 1}
+    assert [v["blocked"]["count"] for v in body["vendors"]] == [1]
+    assert sum(m["blocked"]["count"] for m in body["months"]) == 1
+    rows = body["blocked_invoices"]
+    # Unreadable amounts first (they cannot be ranked), then the largest.
+    assert {r["invoice_id"] for r in rows[:3]} == {no_total, no_vat, no_currency}
+    assert rows[3]["invoice_id"] == readable and rows[3]["total"] == "70.00"
+    for row in rows[:3]:
+        assert row["total"] is None and row["currency"] is None
+    by_id = {r["invoice_id"]: r for r in rows}
+    assert by_id[no_vat]["vendor_vat_id"] is None
+    assert by_id[no_total]["top_flag"] == "injection_suspected"
+    assert by_id[no_total]["vendor_vat_id"] == ACME
 
 
 def test_blocked_list_is_capped_but_counted(owner: Connection, app_engine: Engine) -> None:

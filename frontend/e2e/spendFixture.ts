@@ -103,7 +103,7 @@ export function spendFor(vendor?: string): Spend {
     date_from: null,
     date_to: null,
     currencies: rows.length ? [totals(rows)] : [],
-    excluded: { processing: vendor ? 0 : 1, awaiting_quota: 0, failed: vendor ? 0 : 1, unreadable: 0 },
+    excluded: { processing: vendor ? 0 : 1, awaiting_quota: 0, failed: vendor ? 0 : 1, unreadable: 0, blocked_unreadable: 0 },
     undated: 0,
     vendors,
     months,
