@@ -11,6 +11,7 @@ import type {
   InvoicePage,
   InvoiceSummary,
   Proposal,
+  Spend,
   Trace,
 } from "./types";
 
@@ -107,6 +108,12 @@ export interface DecisionInput {
   note: string | null;
 }
 
+export interface SpendQuery {
+  vendor?: string;
+  from?: string;
+  to?: string;
+}
+
 export interface Api {
   health(timeoutMs?: number): Promise<Health>;
   listInvoices(limit: number, offset: number): Promise<InvoicePage>;
@@ -121,6 +128,7 @@ export interface Api {
   upload(file: File, token: string): Promise<{ invoice: InvoiceAccepted; created: boolean }>;
   verifyAudit(): Promise<AuditVerify>;
   getTrace(invoiceId: string): Promise<Trace>;
+  getSpend(query?: SpendQuery): Promise<Spend>;
   pdfUrl(id: string): string;
 }
 
@@ -201,6 +209,15 @@ export function createApi(
     },
     verifyAudit: () => get<AuditVerify>("/audit/verify"),
     getTrace: (invoiceId) => get<Trace>(`/invoices/${id(invoiceId)}/trace`),
+    getSpend(query = {}) {
+      const params = new URLSearchParams();
+      for (const key of ["vendor", "from", "to"] as const) {
+        const value = query[key];
+        if (value) params.set(key, value);
+      }
+      const search = params.toString();
+      return get<Spend>(search ? `/spend?${search}` : "/spend");
+    },
     pdfUrl: (invoiceId) => `${base}/invoices/${id(invoiceId)}/pdf`,
   };
 }
