@@ -50,6 +50,14 @@ class NoteRequired(ReviewError):
     code = "note_required"
 
 
+class BankChangeUnverified(ReviewError):
+    code = "bank_change_unverified"
+
+
+class BankChangeDenied(ReviewError):
+    code = "bank_change_denied"
+
+
 @dataclass(frozen=True)
 class Transition:
     from_status: str
@@ -78,12 +86,15 @@ def decide(
     *,
     decided: bool = False,
     current: bool = True,
+    bank_hold: str | None = None,
 ) -> Transition:
     """The transition for a person's `action` on a proposal, or the ReviewError refusing it.
 
     `status` is the invoice's current status, `proposed` the proposal's final_action,
     `decided` whether the proposal already has a decision, `current` whether it is still
     the invoice's newest proposal. `note` is the plain-text note, blank meaning none.
+    `bank_hold` is the bank-change check's state (#90), None when the invoice asks for no
+    new account: while it is "open" or "denied", approve is refused whatever the note.
     """
     chosen = _action(action)
     if chosen is None:
@@ -98,6 +109,13 @@ def decide(
     target = TRANSITIONS.get((status, chosen))
     if target is None:
         raise InvalidTransition(f"an invoice in status {status!r} cannot be decided")
+    if chosen == "approve" and bank_hold == "open":
+        raise BankChangeUnverified(
+            "the invoice asks for a new bank account: call the vendor's record phone and log "
+            "the confirmation before approving"
+        )
+    if chosen == "approve" and bank_hold == "denied":
+        raise BankChangeDenied("the vendor denied changing bank: this invoice cannot be approved")
     lowered = ACTION_ORDER[chosen] < ACTION_ORDER[proposal]
     if lowered and not (note and note.strip()):
         raise NoteRequired(

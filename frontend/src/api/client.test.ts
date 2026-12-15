@@ -30,6 +30,29 @@ function header(init: RequestInit, name: string): string | null {
 }
 
 describe("errorFromResponse", () => {
+  it("logs a bank call with If-Match and the token, never a phone number", async () => {
+    const fetchImpl = fakeFetch(jsonResponse(200, { state: "open" }, { ETag: '"p1.5"' }));
+    const api = createApi(BASE, fetchImpl);
+    const { result, etag } = await api.logBankCall("i1", { outcome: "no_answer", note: null }, '"p1.4"', "tok");
+    expect(result).toEqual({ state: "open" });
+    expect(etag).toBe('"p1.5"');
+    const { url, init } = requestOf(fetchImpl);
+    expect(url).toBe(`${BASE}/invoices/i1/bank-verification`);
+    expect(init.method).toBe("POST");
+    expect(header(init, "If-Match")).toBe('"p1.4"');
+    expect(header(init, "Authorization")).toBe("Bearer tok");
+    expect(JSON.parse(String(init.body))).toEqual({ outcome: "no_answer", note: null });
+  });
+
+  it("explains the bank-change refusals in plain words", () => {
+    expect(userMessage(errorFromResponse(409, { code: "bank_change_unverified", message: "x" }))).toMatch(
+      /record number/,
+    );
+    expect(userMessage(errorFromResponse(409, { code: "bank_change_denied", message: "x" }))).toMatch(
+      /cannot be approved/,
+    );
+  });
+
   it.each([
     [401, "unauthorized", "unauthorized"],
     [428, "precondition_required", "precondition_required"],

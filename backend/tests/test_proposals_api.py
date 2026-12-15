@@ -400,6 +400,8 @@ def test_a_decision_sets_the_status_records_the_reviewer_and_is_audited(
         "final_action": "approve",
         "override": action != "approve",
         "lowered": False,
+        # No IBAN flag: no bank-change hold (#90).
+        "bank_check": None,
         "note": None,
     }
     verified = client.get("/audit/verify").json()
@@ -450,7 +452,14 @@ def test_approve_never_pays_anything(client: TestClient, app_engine: Engine, cle
 def test_overriding_down_needs_a_note_and_audits_both_actions(
     client: TestClient, app_engine: Engine, iban_swap: Case
 ) -> None:
-    etag = _etag(client, iban_swap.proposal_id)
+    # The IBAN change is held until a call to the record phone confirms it (#90).
+    confirmed = client.post(
+        f"/invoices/{iban_swap.invoice_id}/bank-verification",
+        json={"outcome": "confirmed", "note": "Accounts receivable confirmed it."},
+        headers={"If-Match": _etag(client, iban_swap.proposal_id)},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    etag = confirmed.headers["etag"]
     for note in (None, "", " \n\u200b "):
         response = _decide(client, iban_swap.proposal_id, "approve", etag, note=note)
         _assert_error(response, 422, "note_required")

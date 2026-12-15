@@ -3,7 +3,7 @@ import re
 from collections import Counter
 
 from synth.iban import FAKE_BANK_CODES, bank_code, is_valid_mod97
-from synth.master import COUNTRIES, FICTIONAL_MARK, build_master
+from synth.master import COUNTRIES, FICTIONAL_MARK, build_master, fake_phone
 from synth.model import MasterData, master_to_json
 
 SEED = 20261110
@@ -105,7 +105,16 @@ def test_master_json_follows_the_output_contract() -> None:
         "NL": "21.00",
     }
     assert data["po_tolerance_pct"] == "2.00"
-    assert set(data["vendors"][0]) == {"id", "name", "vat_id", "country", "address"}
+    assert set(data["vendors"][0]) == {
+        "id",
+        "name",
+        "vat_id",
+        "country",
+        "address",
+        "phone",
+        "phone_label",
+        "phone_since",
+    }
     acct = data["vendor_bank_accounts"][0]
     assert set(acct) == {"vendor_id", "iban", "valid_from", "valid_to"}
     po = data["purchase_orders"][0]
@@ -137,3 +146,13 @@ def test_country_list_matches_vat_rates() -> None:
 
 def test_build_master_is_deterministic() -> None:
     assert master_to_json(_master()) == master_to_json(_master())
+
+
+def test_vendor_phones_are_fictional_distinct_and_draw_nothing_from_the_generator() -> None:
+    master = _master()
+    phones = [v.phone for v in master.vendors]
+    assert len(set(phones)) == len(phones)
+    for vendor in master.vendors:
+        assert vendor.phone == fake_phone(vendor.country, int(vendor.id[1:]) - 1)
+        assert " 555" in vendor.phone
+        assert vendor.phone_label == "Accounts receivable"

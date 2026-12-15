@@ -75,6 +75,41 @@ export interface Decision {
   decided_at: string;
 }
 
+export type BankOutcome = "confirmed" | "denied" | "no_answer";
+export type BankHoldState = "open" | "confirmed" | "denied";
+
+export interface BankCall {
+  id: string;
+  outcome: BankOutcome;
+  iban: string;
+  // Always the vendor record's number: the client never sends one.
+  phone: string;
+  note: string | null;
+  actor: string;
+  created_at: string;
+}
+
+// The bank-change hold (#90): Approve is refused while it is open or denied.
+export interface BankCheck {
+  state: BankHoldState;
+  ibans: string[];
+  vendor_name: string | null;
+  phone: string | null;
+  phone_label: string | null;
+  phone_since: string | null;
+  current_ibans: string[];
+  calls: BankCall[];
+}
+
+export interface BankCallLogged {
+  invoice_id: string;
+  proposal_id: string;
+  call: BankCall;
+  state: BankHoldState;
+  final_action: Action;
+  fraud_attempt: boolean;
+}
+
 export interface Proposal {
   id: string;
   invoice_id: string;
@@ -89,6 +124,8 @@ export interface Proposal {
   flags: Flag[];
   evidence: Evidence[];
   decision: Decision | null;
+  // Absent from older API responses; null when the invoice asks for no new account.
+  bank_check?: BankCheck | null;
 }
 
 export interface DecisionResult {

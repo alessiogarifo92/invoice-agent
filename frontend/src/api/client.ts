@@ -5,6 +5,8 @@
 import type {
   Action,
   AuditVerify,
+  BankCallLogged,
+  BankOutcome,
   DecisionResult,
   Health,
   InvoiceAccepted,
@@ -69,6 +71,13 @@ const MESSAGE_BY_CODE: Record<string, string> = {
   proposal_superseded: "A newer proposal replaced this one. Reload the case to decide on it.",
   invalid_transition: "This case is not waiting for a decision any more. Reload it.",
   note_required: "Lowering the proposed action needs a note saying why.",
+  bank_change_unverified:
+    "This invoice asks for a new bank account. Call the vendor's record number and log the confirmation first.",
+  bank_change_denied: "The vendor said they did not change bank: this invoice cannot be approved.",
+  bank_check_closed: "A call already settled the bank change. Reload the case.",
+  no_phone_on_file: "The vendor record has no phone number to call. Ask for clarification instead.",
+  no_bank_change: "This invoice does not ask for a new bank account. Reload the case.",
+  unknown_outcome: "Choose what the vendor said.",
   unknown_action: "Choose Approve, Clarify or Block.",
   too_large: "The file is larger than 2 MB.",
   not_pdf: "Only PDF files can be uploaded.",
@@ -108,6 +117,11 @@ export interface DecisionInput {
   note: string | null;
 }
 
+export interface BankCallInput {
+  outcome: BankOutcome;
+  note: string | null;
+}
+
 export interface SpendQuery {
   vendor?: string;
   from?: string;
@@ -125,6 +139,12 @@ export interface Api {
     etag: string,
     token: string,
   ): Promise<{ result: DecisionResult; etag: string | null }>;
+  logBankCall(
+    invoiceId: string,
+    input: BankCallInput,
+    etag: string,
+    token: string,
+  ): Promise<{ result: BankCallLogged; etag: string | null }>;
   upload(file: File, token: string): Promise<{ invoice: InvoiceAccepted; created: boolean }>;
   verifyAudit(): Promise<AuditVerify>;
   getTrace(invoiceId: string): Promise<Trace>;
@@ -196,6 +216,19 @@ export function createApi(
         body: JSON.stringify({ action: input.action, note: input.note }),
       });
       return { result: body as DecisionResult, etag: response.headers.get("ETag") };
+    },
+    async logBankCall(invoiceId, input, etag, token) {
+      const { body, response } = await request(`/invoices/${id(invoiceId)}/bank-verification`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "If-Match": etag,
+        },
+        // Only the outcome and the note: the number is always the vendor record's.
+        body: JSON.stringify({ outcome: input.outcome, note: input.note }),
+      });
+      return { result: body as BankCallLogged, etag: response.headers.get("ETag") };
     },
     async upload(file, token) {
       const form = new FormData();

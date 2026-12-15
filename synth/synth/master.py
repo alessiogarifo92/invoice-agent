@@ -224,6 +224,23 @@ def fake_vendor_name(fk: Faker, country: str, sector: str, taken: set[str]) -> s
             return name
 
 
+# Fictional "555" numbers per country, so no synthetic vendor ever lists a real line.
+_PHONE_PREFIX = {
+    "IT": "+39 02 5550",
+    "DE": "+49 30 5550",
+    "FR": "+33 1 5550",
+    "ES": "+34 91 555",
+    "NL": "+31 20 555",
+}
+PHONE_LABEL = "Accounts receivable"
+
+
+def fake_phone(country: str, idx: int) -> str:
+    """The vendor's record phone, derived from its position: it draws nothing from the shared
+    generator, so adding it left every other generated value (IBANs, invoices) unchanged."""
+    return f"{_PHONE_PREFIX[country]} {(idx + 1) * 1847 % 10000:04d}"
+
+
 def fake_vat_id(country: str, rng: random.Random) -> str:
     digits = "99" + "".join(rng.choice("0123456789") for _ in range(_VAT_DIGITS[country] - 2))
     return f"{country}{digits}B01" if country == "NL" else f"{country}{digits}"
@@ -303,7 +320,16 @@ def build_master(rng: random.Random, seed: int, po_count: int = PO_COUNT) -> Mas
             vat_id = fake_vat_id(country, rng)
         vat_ids.add(vat_id)
         vendors.append(
-            Vendor(vendor_id, name, vat_id, country, fake_address(fks[country], country))
+            Vendor(
+                vendor_id,
+                name,
+                vat_id,
+                country,
+                fake_address(fks[country], country),
+                fake_phone(country, idx),
+                PHONE_LABEL,
+                IBAN_START,
+            )
         )
 
         if idx in with_history:

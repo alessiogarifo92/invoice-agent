@@ -40,6 +40,10 @@ class Vendor(_Strict):
     vat_id: str
     country: str
     address: str
+    # The callback number for bank-change checks (#90); optional for older master files.
+    phone: str | None = None
+    phone_label: str | None = None
+    phone_since: date | None = None
 
 
 class BankAccount(_Strict):
@@ -142,10 +146,24 @@ def load(conn: psycopg.Connection, data: MasterData) -> dict[str, int]:
     clauses = [(c.id, cl) for c in data.contracts for cl in c.clauses]
     with conn.transaction(), conn.cursor() as cur:
         cur.executemany(
-            "INSERT INTO vendors (id, name, vat_id, country, address) VALUES (%s, %s, %s, %s, %s) "
+            "INSERT INTO vendors (id, name, vat_id, country, address, phone, phone_label, "
+            "phone_since) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, vat_id = EXCLUDED.vat_id, "
-            "country = EXCLUDED.country, address = EXCLUDED.address",
-            [(v.id, v.name, v.vat_id, v.country, v.address) for v in data.vendors],
+            "country = EXCLUDED.country, address = EXCLUDED.address, phone = EXCLUDED.phone, "
+            "phone_label = EXCLUDED.phone_label, phone_since = EXCLUDED.phone_since",
+            [
+                (
+                    v.id,
+                    v.name,
+                    v.vat_id,
+                    v.country,
+                    v.address,
+                    v.phone,
+                    v.phone_label,
+                    v.phone_since,
+                )
+                for v in data.vendors
+            ],
         )
         cur.executemany(
             "INSERT INTO vendor_bank_accounts (vendor_id, iban, valid_from, valid_to) "

@@ -18,12 +18,18 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
-from app.agent.text import plain_text
 from app.audit import append_event
 from app.extraction.service import FLAG_POLICY
+from app.review import bank
+
+# Re-exported: the API reads them from here.
+from app.review.common import NOTE_MAX as NOTE_MAX
+from app.review.common import ProposalNotFound as ProposalNotFound
+from app.review.common import StaleProposal as StaleProposal
+from app.review.common import clean_note as clean_note
+from app.review.common import proposal_etag as proposal_etag
 from app.review.machine import Transition, decide
 
-NOTE_MAX = 2000
 EVENT_TYPE = "review.decided"
 
 # A proposal is current while no newer one exists for its invoice (newest: created_at, id).
@@ -31,14 +37,6 @@ _IS_CURRENT = (
     "NOT EXISTS (SELECT 1 FROM proposals q WHERE q.invoice_id = p.invoice_id "
     "AND (q.created_at, q.id) > (p.created_at, p.id))"
 )
-
-
-class ProposalNotFound(Exception):
-    pass
-
-
-class StaleProposal(Exception):
-    """If-Match does not carry the proposal's current ETag."""
 
 
 @dataclass(frozen=True)
@@ -84,6 +82,8 @@ class ProposalView:
     flags: list[FlagView]
     evidence: list[EvidenceView]
     decision: DecisionView | None
+    # The bank-change hold (#90); None when the invoice asks for no new account.
+    bank_check: bank.BankCheck | None = None
 
     @property
     def etag(self) -> str:
@@ -104,10 +104,6 @@ class DecisionResult:
     @property
     def etag(self) -> str:
         return proposal_etag(self.proposal_id, self.invoice_version)
-
-
-def proposal_etag(proposal_id: UUID, invoice_version: int) -> str:
-    return f'"{proposal_id}.{invoice_version}"'
 
 
 def _flag(row: Any) -> FlagView:
@@ -175,6 +171,7 @@ def load_proposal(conn: Connection, proposal_id: UUID) -> ProposalView | None:
             ),
             {"id": proposal_id},
         ).one_or_none()
+        bank_check = bank.load_bank_check(conn, proposal_id, row.run_id)
     return ProposalView(
         id=row.id,
         invoice_id=row.invoice_id,
@@ -196,6 +193,7 @@ def load_proposal(conn: Connection, proposal_id: UUID) -> ProposalView | None:
             note=decision.note,
             decided_at=decision.decided_at,
         ),
+        bank_check=bank_check,
     )
 
 
@@ -210,13 +208,6 @@ def current_proposal_id(conn: Connection, invoice_id: UUID) -> UUID | None:
             {"id": invoice_id},
         ).scalar_one_or_none()
     return proposal_id
-
-
-def clean_note(note: str | None) -> str | None:
-    """The note as stored: plain text (the T8 rules for prose), None when blank."""
-    if note is None:
-        return None
-    return plain_text(note, NOTE_MAX) or None
 
 
 def record_decision(
@@ -257,6 +248,7 @@ def record_decision(
             ),
             {"id": proposal_id},
         ).one()
+        hold = bank.proposal_hold(conn, proposal_id)
         transition = decide(
             invoice.status,
             action,
@@ -264,6 +256,7 @@ def record_decision(
             note,
             decided=proposal.decided,
             current=proposal.is_current,
+            bank_hold=hold,
         )
         approval_id, decided_at = conn.execute(
             text(
@@ -301,6 +294,7 @@ def record_decision(
                 "final_action": transition.proposed,
                 "override": transition.override,
                 "lowered": transition.lowered,
+                "bank_check": hold,
                 "note": note,
             },
         )

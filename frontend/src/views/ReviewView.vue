@@ -12,6 +12,7 @@ import VerdictBand from "../components/VerdictBand.vue";
 import AgentReading from "../components/AgentReading.vue";
 import AgentTrace from "../components/AgentTrace.vue";
 import AuditChain from "../components/AuditChain.vue";
+import BankCheckPanel from "../components/BankCheckPanel.vue";
 import DecisionPanel from "../components/DecisionPanel.vue";
 import EvidenceList from "../components/EvidenceList.vue";
 import GateLine from "../components/GateLine.vue";
@@ -305,6 +306,23 @@ const liveStatus = computed(() => {
               Try again
             </button>
           </p>
+        </section>
+
+        <section
+          v-if="proposal.bank_check"
+          class="section"
+          aria-labelledby="bank-title"
+          data-testid="bank-section"
+        >
+          <h2 id="bank-title">Before paying: call the vendor</h2>
+          <BankCheckPanel
+            :check="proposal.bank_check"
+            :invoice-id="proposal.invoice_id"
+            :etag="etag"
+            :can-log="canDecide"
+            @logged="reloadCase"
+            @reload="reloadCase"
+          />
         </section>
 
         <section ref="decisionSection" class="section" aria-labelledby="decision-title">

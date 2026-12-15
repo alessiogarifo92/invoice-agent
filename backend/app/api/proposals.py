@@ -5,7 +5,7 @@ If-Match (or `*`, which proves nothing about what the reviewer saw) is 428, an E
 no longer current is 412. "Approve" only sets `approved_for_payment`: nothing is ever paid.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -17,13 +17,13 @@ from sqlalchemy import Connection
 from app.api.auth import DemoToken, require_demo_token
 from app.api.common import ErrorResponse, error_response
 from app.db import get_connection
-from app.review import store
+from app.review import bank, store
 from app.review.machine import NoteRequired, ReviewError, UnknownAction
 
 router = APIRouter(prefix="/proposals", tags=["proposals"])
 
 # Refusals that are about the request itself; every other one is about the proposal's state.
-_UNPROCESSABLE = (UnknownAction, NoteRequired)
+UNPROCESSABLE = (UnknownAction, NoteRequired, bank.UnknownOutcome)
 
 
 class FlagOut(BaseModel):
@@ -50,6 +50,57 @@ class DecisionOut(BaseModel):
     decided_at: datetime
 
 
+class BankCallOut(BaseModel):
+    id: UUID
+    outcome: Literal["confirmed", "denied", "no_answer"]
+    iban: str
+    # Always the vendor record's number at the time of the call, never typed in.
+    phone: str
+    note: str | None
+    actor: str
+    created_at: datetime
+
+
+class BankCheckOut(BaseModel):
+    """The bank-change hold (#90): Approve is refused while `state` is open or denied."""
+
+    state: Literal["open", "confirmed", "denied"]
+    ibans: list[str]
+    vendor_name: str | None
+    phone: str | None
+    phone_label: str | None
+    phone_since: date | None
+    current_ibans: list[str]
+    calls: list[BankCallOut]
+
+
+def bank_call_out(call: bank.BankCall) -> BankCallOut:
+    return BankCallOut(
+        id=call.id,
+        outcome=call.outcome,
+        iban=call.iban,
+        phone=call.phone,
+        note=call.note,
+        actor=call.actor,
+        created_at=call.created_at,
+    )
+
+
+def _bank_check_out(check: bank.BankCheck | None) -> BankCheckOut | None:
+    if check is None:
+        return None
+    return BankCheckOut(
+        state=check.state,
+        ibans=check.ibans,
+        vendor_name=check.vendor_name,
+        phone=check.phone,
+        phone_label=check.phone_label,
+        phone_since=check.phone_since,
+        current_ibans=check.current_ibans,
+        calls=[bank_call_out(c) for c in check.calls],
+    )
+
+
 class ProposalOut(BaseModel):
     id: UUID
     invoice_id: UUID
@@ -65,6 +116,7 @@ class ProposalOut(BaseModel):
     flags: list[FlagOut]
     evidence: list[EvidenceOut]
     decision: DecisionOut | None
+    bank_check: BankCheckOut | None
 
 
 class DecisionRequest(BaseModel):
@@ -135,6 +187,7 @@ def _proposal_out(view: store.ProposalView) -> ProposalOut:
             note=view.decision.note,
             decided_at=view.decision.decided_at,
         ),
+        bank_check=_bank_check_out(view.bank_check),
     )
 
 
@@ -188,7 +241,7 @@ def decide_proposal(
     except store.StaleProposal as exc:
         return error_response(412, "stale_proposal", str(exc))
     except ReviewError as exc:
-        status = 422 if isinstance(exc, _UNPROCESSABLE) else 409
+        status = 422 if isinstance(exc, UNPROCESSABLE) else 409
         return error_response(status, exc.code, str(exc))
     response.headers["ETag"] = result.etag
     t = result.transition
