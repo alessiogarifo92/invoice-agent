@@ -21,6 +21,7 @@ onMounted(() => health.start());
       <span class="synthetic">Synthetic data</span>
       <nav class="site-nav" aria-label="Main">
         <RouterLink to="/" class="nav-link">Inbox</RouterLink>
+        <RouterLink to="/spend" class="nav-link">Spend by vendor</RouterLink>
         <RouterLink to="/upload" class="nav-link">Submit an invoice</RouterLink>
         <RouterLink to="/evaluation" class="nav-link">How it's tested</RouterLink>
       </nav>

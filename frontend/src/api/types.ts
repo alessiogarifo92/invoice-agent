@@ -187,3 +187,69 @@ export interface Trace {
     cost_usd: number | null;
   };
 }
+
+// GET /spend (#81). Amounts are decimal strings summed per currency, never converted.
+export interface SpendBucket {
+  amount: string;
+  count: number;
+}
+
+export interface SpendWaiting extends SpendBucket {
+  decision_count: number;
+  clarify_count: number;
+}
+
+export interface SpendTotals {
+  currency: string;
+  approved: SpendBucket;
+  waiting: SpendWaiting;
+  blocked: SpendBucket;
+  total: string;
+  count: number;
+}
+
+export interface SpendVendor extends SpendTotals {
+  vat_id: string;
+  name: string | null;
+  country: string | null;
+  known: boolean;
+}
+
+export interface SpendMonth extends SpendTotals {
+  month: string;
+}
+
+export interface SpendBlocked {
+  invoice_id: string;
+  proposal_id: string | null;
+  vendor_vat_id: string;
+  vendor_name: string | null;
+  invoice_number: string | null;
+  issue_date: string | null;
+  total: string;
+  currency: string;
+  top_flag: string | null;
+}
+
+export interface SpendExcluded {
+  processing: number;
+  awaiting_quota: number;
+  failed: number;
+  unreadable: number;
+}
+
+export interface Spend {
+  vendor: string | null;
+  date_from: string | null;
+  date_to: string | null;
+  currencies: SpendTotals[];
+  excluded: SpendExcluded;
+  undated: number;
+  vendors: SpendVendor[];
+  months: SpendMonth[];
+  blocked_flags: Record<string, number>;
+  blocked_invoices: SpendBlocked[];
+  blocked_total: number;
+  years: number[];
+  invoices: InvoiceCard[];
+}

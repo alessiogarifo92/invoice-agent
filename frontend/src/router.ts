@@ -23,6 +23,19 @@ export const routes: RouteRecordRaw[] = [
     component: () => import("./views/EvaluationView.vue"),
     meta: { title: "How it's tested" },
   },
+  {
+    path: "/spend",
+    name: "spend",
+    component: () => import("./views/SpendView.vue"),
+    meta: { title: "Spend by vendor" },
+  },
+  {
+    path: "/spend/:vatId",
+    name: "spend-vendor",
+    component: () => import("./views/SpendView.vue"),
+    props: true,
+    meta: { title: "Vendor spend" },
+  },
   { path: "/:pathMatch(.*)*", redirect: { name: "inbox" } },
 ];
 
