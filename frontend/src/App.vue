@@ -21,7 +21,7 @@ onMounted(() => health.start());
       <span class="synthetic">Synthetic data</span>
       <nav class="site-nav" aria-label="Main">
         <RouterLink to="/" class="nav-link">Inbox</RouterLink>
-        <RouterLink to="/spend" class="nav-link">Spend by vendor</RouterLink>
+        <RouterLink to="/spend" class="nav-link">Spend</RouterLink>
         <RouterLink to="/upload" class="nav-link">Submit an invoice</RouterLink>
         <RouterLink to="/evaluation" class="nav-link">How it's tested</RouterLink>
       </nav>
@@ -128,9 +128,17 @@ main {
   .site-header-inner {
     padding: var(--space-4) var(--space-16);
   }
+  /* One row that scrolls sideways (#81 added a fourth link): the header never grows a line. */
   .site-nav {
     margin-left: -12px;
-    width: 100%;
+    width: calc(100% + 12px);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nav-link {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
   main {
     padding: var(--space-24) var(--space-16) var(--space-48);

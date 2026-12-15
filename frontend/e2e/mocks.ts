@@ -13,6 +13,8 @@ import type {
   Trace,
 } from "../src/api/types";
 
+import { spendFor } from "./spendFixture";
+
 export const API = "http://api.test";
 export const SEED_PDF = "../data/seed/invoices/INV-SEED-037.pdf";
 
@@ -383,6 +385,7 @@ export interface MockOptions {
   audit?: Handler;
   pdf?: Handler;
   trace?: Handler;
+  spend?: Handler;
 }
 
 export function json(route: Route, status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -457,6 +460,11 @@ export async function mockApi(p: Page, options: MockOptions = {}): Promise<Reque
       return options.decision
         ? options.decision(route, request)
         : json(route, 500, { code: "unexpected", message: "no decision mock" });
+    }
+    if (path === "/spend") {
+      return options.spend
+        ? options.spend(route, request)
+        : json(route, 200, spendFor(url.searchParams.get("vendor") ?? undefined));
     }
     if (path.startsWith("/proposals/")) {
       if (options.proposal) return options.proposal(route, request);
