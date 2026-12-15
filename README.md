@@ -10,6 +10,17 @@ An AI agent that checks supplier invoices before anyone pays them. It reads a PD
 
 All data is synthetic. No real invoice, company or person appears anywhere in this repository.
 
+## Screens
+
+| | |
+|---|---|
+| [![Inbox: every invoice is a case with its proposed action, filters by status and action, and four story cases to start from](docs/media/screens/inbox.png)](docs/media/screens/inbox.png) | [![A case: the proposed action is Block because the invoice's IBAN was never registered for the vendor](docs/media/screens/case.png)](docs/media/screens/case.png) |
+| **Inbox.** Every invoice is a case: the proposed action, why, and whether a person has decided. | **A case.** The bank-account swap (`INV-SEED-037`): the proposed action, then each flag with the invoice's value next to the vendor record. |
+| [![Spend by vendor: what was approved, what is waiting and what was blocked, by vendor and by month](docs/media/screens/spend.png)](docs/media/screens/spend.png) | [![How it's tested: the three evaluation layers and their latest results](docs/media/screens/evaluation.png)](docs/media/screens/evaluation.png) |
+| **Spend.** Approved, waiting and blocked amounts per vendor and per month; blocked invoices are never added to spend. | **How it's tested.** The evaluation layers below, as a page in the app. |
+
+The screenshots come from the frontend with a mocked API (`README_SCREENS=1 npx playwright test e2e/readme-screens.spec.ts --project desktop` in `frontend/`), so they show the same synthetic cases as the demo.
+
 ## The problem
 
 Accounts-payable teams lose money to a few recurring patterns:
@@ -52,7 +63,7 @@ Background work uses a Postgres job queue (`FOR UPDATE SKIP LOCKED`, leases with
 | 2. Extraction | field accuracy on 25 invoices, `gemini-3.5-flash-lite` | **95.7%** overall |
 | 3. End to end | 15 flagged cases through extraction, rules, agent and policy gate | **15/15** correct final actions, **0** fraud or injection cases approved ([CI run](https://github.com/alessiogarifo92/invoice-agent/actions/runs/47067914294)) |
 
-Layer 1 runs on every push (`make eval-l1`); Layers 2 and 3 run on demand in CI, on a separate free API key.
+Layer 1 runs on every push (`make eval-l1`); Layers 2 and 3 run on demand in CI, on a separate free API key. The demo's [How it's tested](https://invoice-agent-54f.pages.dev/evaluation) page shows the latest results the API has stored; a layer that has not been run against the live API reads "Not run" there.
 
 ## Cost: $0
 
@@ -70,7 +81,7 @@ A daily-quota error is never retried: the invoice waits in `awaiting_quota` and 
 
 ## Demo access
 
-Reading every case in the [live demo](https://invoice-agent-54f.pages.dev) is free and needs no account: the inbox already holds the bank-account swap, the hidden instruction to the AI, the duplicate and a clean invoice, processed and ready to read.
+Reading every case in the [live demo](https://invoice-agent-54f.pages.dev) is free and needs no account: the inbox already holds the bank-account swap, the hidden instruction to the AI, the duplicate and a clean invoice, processed and ready to read. The [Spend](https://invoice-agent-54f.pages.dev/spend) page totals the same cases by vendor and month.
 
 Uploading an invoice and recording a decision need a **demo token**, because every upload spends the free LLM quota. To ask for one, contact the owner through their [GitHub profile](https://github.com/alessiogarifo92); tokens are handed out by hand and can be revoked at any time. Or run the whole stack yourself with your own token (see [Run it locally](#run-it-locally)).
 
