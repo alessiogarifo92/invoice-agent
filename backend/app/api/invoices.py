@@ -1,18 +1,19 @@
 import hashlib
 import re
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Header, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection
 
 from app.api.auth import DemoToken, require_demo_token
 from app.api.common import ErrorResponse, error_response, get_app_settings
+from app.api.proposals import UNPROCESSABLE, BankCallOut, bank_call_out, parse_if_match
 from app.config import Settings
 from app.db import get_connection
 from app.ingestion import store
@@ -24,6 +25,9 @@ from app.ingestion.upload import (
     inspect_pdf,
 )
 from app.jobs import queue
+from app.review import bank
+from app.review.common import NOTE_MAX, ProposalNotFound, StaleProposal, proposal_etag
+from app.review.machine import ReviewError
 from app.review.store import current_proposal_id
 from app.review.trace import Trace, TraceNotReady, load_trace
 
@@ -261,3 +265,74 @@ def get_invoice_trace(
     if trace is None:
         return error_response(404, "not_found", f"invoice {invoice_id} does not exist")
     return trace
+
+
+class BankCallRequest(BaseModel):
+    """A callback to the vendor's record phone. The number is never sent: the server logs
+    the one in the vendor record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    outcome: Literal["confirmed", "denied", "no_answer"]
+    # Who at the vendor answered, and what they said. Required for "confirmed".
+    note: str | None = Field(default=None, max_length=NOTE_MAX)
+
+
+class BankCallLogged(BaseModel):
+    invoice_id: UUID
+    proposal_id: UUID
+    call: BankCallOut
+    # open: Approve still refused; confirmed: Approve allowed; denied: raised to Block.
+    state: Literal["open", "confirmed", "denied"]
+    final_action: str
+    fraud_attempt: bool
+
+
+@router.post(
+    "/{invoice_id}/bank-verification",
+    response_model=BankCallLogged,
+    responses={
+        401: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        412: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        428: {"model": ErrorResponse},
+    },
+)
+def log_bank_call(
+    invoice_id: UUID,
+    body: BankCallRequest,
+    response: Response,
+    conn: Annotated[Connection, Depends(get_connection)],
+    token: Annotated[DemoToken, Depends(require_demo_token)],
+    if_match: Annotated[str | None, Header()] = None,
+) -> BankCallLogged | JSONResponse:
+    """Log a call to the vendor's record phone about the new bank account (#90). If-Match
+    carries the newest proposal's ETag, as for a decision; the new one comes back in ETag."""
+    tags = parse_if_match(if_match)
+    if tags is None:
+        return error_response(
+            428, "precondition_required", "send the proposal's ETag in an If-Match header"
+        )
+    proposal_id = current_proposal_id(conn, invoice_id)
+    if proposal_id is None:
+        return error_response(404, "not_found", f"invoice {invoice_id} has no proposal")
+    try:
+        result = bank.record_call(conn, proposal_id, body.outcome, body.note, token.reviewer, tags)
+    except ProposalNotFound as exc:
+        return error_response(404, "not_found", str(exc))
+    except StaleProposal as exc:
+        return error_response(412, "stale_proposal", str(exc))
+    except ReviewError as exc:
+        status = 422 if isinstance(exc, UNPROCESSABLE) else 409
+        return error_response(status, exc.code, str(exc))
+    response.headers["ETag"] = proposal_etag(proposal_id, result.invoice_version)
+    return BankCallLogged(
+        invoice_id=result.invoice_id,
+        proposal_id=proposal_id,
+        call=bank_call_out(result.call),
+        state=result.state,
+        final_action=result.final_action,
+        fraud_attempt=result.state == "denied",
+    )

@@ -33,6 +33,7 @@ PROCESSING_TABLES = {
     "budget_state",
 }
 SCHEMA_0002 = MASTER_TABLES | PROCESSING_TABLES | {"audit_events"}
+SCHEMA_HEAD = SCHEMA_0002 | {"bank_verifications"}
 
 
 def _tables(url: str) -> set[str]:
@@ -57,7 +58,7 @@ def test_upgrade_downgrade_upgrade_on_an_empty_database(empty_db_url: str) -> No
     cfg = alembic_config(empty_db_url)
 
     command.upgrade(cfg, "head")
-    assert _tables(empty_db_url) == SCHEMA_0002 | {"skeleton_probe", "alembic_version"}
+    assert _tables(empty_db_url) == SCHEMA_HEAD | {"skeleton_probe", "alembic_version"}
     assert _functions(empty_db_url) == {"audit_events_reject_mutation"}
 
     command.downgrade(cfg, "base")
@@ -65,7 +66,7 @@ def test_upgrade_downgrade_upgrade_on_an_empty_database(empty_db_url: str) -> No
     assert _functions(empty_db_url) == set()
 
     command.upgrade(cfg, "head")
-    assert _tables(empty_db_url) == SCHEMA_0002 | {"skeleton_probe", "alembic_version"}
+    assert _tables(empty_db_url) == SCHEMA_HEAD | {"skeleton_probe", "alembic_version"}
 
 
 def _jobs_columns(url: str) -> dict[str, tuple[str, str | None]]:
@@ -133,6 +134,41 @@ def test_0004_keys_budget_state_by_model_and_downgrades_cleanly(empty_db_url: st
     # A per-model block has no meaning before 0004: dropped, not widened to the provider.
     assert key == ["provider"]
     assert rows == [("gemini",), ("groq",)]
+
+
+def _vendor_columns(url: str) -> set[str]:
+    with psycopg.connect(url) as conn:
+        rows = conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'vendors'"
+        ).fetchall()
+    return {r[0] for r in rows}
+
+
+def test_0005_adds_the_callback_phone_and_the_call_log_and_downgrades_cleanly(
+    empty_db_url: str,
+) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "0004")
+    with psycopg.connect(empty_db_url) as conn:
+        conn.execute(
+            "INSERT INTO vendors (id, name, vat_id, country, address) "
+            "VALUES ('V1', 'Old Vendor', 'IT1', 'IT', 'Somewhere')"
+        )
+    command.upgrade(cfg, "head")
+    assert {"phone", "phone_label", "phone_since"} <= _vendor_columns(empty_db_url)
+    with psycopg.connect(empty_db_url) as conn:
+        # An existing vendor has no phone until the master data is loaded again.
+        assert conn.execute("SELECT phone FROM vendors").fetchall() == [(None,)]
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(
+                "INSERT INTO bank_verifications (invoice_id, proposal_id, vendor_id, iban, phone, "
+                "outcome, actor) VALUES (gen_random_uuid(), gen_random_uuid(), 'V1', 'X', 'P', "
+                "'maybe', 'a')"
+            )
+
+    command.downgrade(cfg, "0004")
+    assert "bank_verifications" not in _tables(empty_db_url)
+    assert not {"phone", "phone_label", "phone_since"} & _vendor_columns(empty_db_url)
 
 
 def test_downgrade_to_0001_keeps_the_skeleton(empty_db_url: str) -> None:

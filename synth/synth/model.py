@@ -33,6 +33,10 @@ class Vendor:
     vat_id: str
     country: str
     address: str
+    # The callback number for bank-change checks (#90): who to call, and since when it is on file.
+    phone: str
+    phone_label: str
+    phone_since: date
 
 
 @dataclass(frozen=True)
@@ -216,6 +220,9 @@ def master_to_json(master: MasterData) -> dict[str, Any]:
                 "vat_id": v.vat_id,
                 "country": v.country,
                 "address": v.address,
+                "phone": v.phone,
+                "phone_label": v.phone_label,
+                "phone_since": v.phone_since.isoformat(),
             }
             for v in master.vendors
         ],

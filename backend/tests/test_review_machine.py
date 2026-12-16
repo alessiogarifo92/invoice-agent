@@ -9,6 +9,7 @@ from app.review.machine import (
     InvalidTransition,
     NoteRequired,
     ProposalSuperseded,
+    ReviewError,
     UnknownAction,
     decide,
 )
@@ -113,3 +114,24 @@ def test_the_unknown_action_is_reported_before_the_state() -> None:
     # A garbage action on a decided invoice says what is wrong with the request first.
     with pytest.raises(UnknownAction):
         decide("blocked", "pay", proposed="block", note=None, decided=True)
+
+
+@pytest.mark.parametrize(
+    ("hold", "code"), [("open", "bank_change_unverified"), ("denied", "bank_change_denied")]
+)
+def test_a_bank_hold_refuses_approve_even_with_a_note(hold: str, code: str) -> None:
+    with pytest.raises(ReviewError) as caught:
+        decide("pending_approval", "approve", "clarify", "a reason", bank_hold=hold)
+    assert caught.value.code == code
+
+
+@pytest.mark.parametrize("hold", ["open", "denied", "confirmed", None])
+def test_a_bank_hold_never_refuses_clarify_or_block(hold: str | None) -> None:
+    for action in ("clarify", "block"):
+        assert decide("pending_approval", action, "clarify", None, bank_hold=hold).action == action
+
+
+@pytest.mark.parametrize("hold", ["confirmed", None])
+def test_a_confirmed_or_absent_hold_lets_approve_through(hold: str | None) -> None:
+    transition = decide("pending_approval", "approve", "approve", None, bank_hold=hold)
+    assert transition.to_status == "approved_for_payment"

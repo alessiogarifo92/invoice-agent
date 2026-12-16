@@ -22,6 +22,8 @@ from psycopg import sql
 ROLE = "app"
 PROBE_TABLE = "skeleton_probe"
 AUDIT_TABLE = "audit_events"
+# Append-only like the audit chain: a logged call is never edited or removed (#90).
+APPEND_ONLY_TABLES = ("bank_verifications",)
 MASTER_TABLES = (
     "vendors",
     "vendor_bank_accounts",
@@ -50,6 +52,7 @@ PROCESSING_TABLES = (
 GRANTS: dict[str, tuple[str, ...]] = {
     **{table: ("SELECT",) for table in MASTER_TABLES},
     **{table: ("SELECT", "INSERT", "UPDATE") for table in PROCESSING_TABLES},
+    **{table: ("SELECT", "INSERT") for table in APPEND_ONLY_TABLES},
     AUDIT_TABLE: ("SELECT", "INSERT"),
     PROBE_TABLE: ("SELECT", "INSERT"),
 }

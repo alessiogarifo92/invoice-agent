@@ -170,6 +170,28 @@ def test_rerun_updates_changed_values(test_db: ScratchDatabase, tmp_path: Path) 
         ).fetchone() == ("3.50",)
 
 
+def test_vendor_phone_is_loaded_and_optional(test_db: ScratchDatabase, tmp_path: Path) -> None:
+    raw = copy.deepcopy(_raw())
+    raw["vendors"][0].update(
+        phone="+39 02 5550 1847", phone_label="Accounts receivable", phone_since="2024-01-01"
+    )
+    with psycopg.connect(test_db.url) as conn:
+        loader.load(conn, loader.read_master(_write(tmp_path, json.dumps(raw))))
+        rows = conn.execute(
+            "SELECT id, phone, phone_label, phone_since::text FROM vendors ORDER BY id"
+        ).fetchall()
+    # V002 has no phone in the file: older master files still load.
+    assert rows == [
+        ("V001", "+39 02 5550 1847", "Accounts receivable", "2024-01-01"),
+        ("V002", None, None, None),
+    ]
+
+
+def test_the_seed_gives_every_vendor_a_phone() -> None:
+    seed = loader.read_master(loader.DEFAULT_PATH)
+    assert seed.vendors and all(v.phone and v.phone_since for v in seed.vendors)
+
+
 def test_loaded_decimals_keep_their_scale(test_db: ScratchDatabase) -> None:
     with psycopg.connect(test_db.url) as conn:
         loader.load(conn, loader.read_master(FIXTURE))

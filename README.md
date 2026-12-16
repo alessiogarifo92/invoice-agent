@@ -50,7 +50,7 @@ flowchart LR
 3. **Rules** are plain Python with no LLM: IBAN against vendor master data, duplicate search, PO balance, contract prices, VAT and totals, injection markers. Each flag sets a **floor** on the action (an IBAN change can never be approved automatically).
 4. **The agent** runs only when a rule raised a flag. It can look things up through read-only tools and must cite record IDs; it cannot write anything.
 5. **The policy gate** takes the stricter of the agent's proposal and the rules' floor. If the agent fails, times out or is out of quota, the case falls back to the rules' verdict.
-6. **A person decides.** Lowering the proposed action requires a written note. "Approve" only marks the invoice `approved_for_payment`; nothing is ever paid.
+6. **A person decides.** Lowering the proposed action requires a written note. "Approve" only marks the invoice `approved_for_payment`; nothing is ever paid. When the invoice asks for a new bank account, Approve stays locked until the reviewer logs a call to the phone number in the vendor record, never one printed on the invoice; "the vendor did not change bank" raises the case to Block as attempted fraud.
 7. **Audit.** Every event is appended to a SHA-256 hash chain; `GET /audit/verify` recomputes it end to end.
 
 Background work uses a Postgres job queue (`FOR UPDATE SKIP LOCKED`, leases with a heartbeat), and each stage stores its output, so a restart never pays for the same LLM call twice. The reasoning behind every choice is in [`docs/decisions.md`](docs/decisions.md).
@@ -61,7 +61,7 @@ Background work uses a Postgres job queue (`FOR UPDATE SKIP LOCKED`, leases with
 |---|---|---|
 | 1. Rules | 63 synthetic invoices, 11 anomaly types, no LLM | recall **1.0** on every anomaly type, clean invoices approved **100%** ([`evals/baseline.json`](evals/baseline.json)) |
 | 2. Extraction | field accuracy on 25 invoices, `gemini-3.5-flash-lite` | **95.7%** overall |
-| 3. End to end | 15 flagged cases through extraction, rules, agent and policy gate | **15/15** correct final actions, **0** fraud or injection cases approved ([CI run](https://github.com/alessiogarifo92/invoice-agent/actions/runs/47067914294)) |
+| 3. End to end | 15 cases (all 11 anomaly types plus controls) through extraction, rules, agent and policy gate | **15/15** correct final actions, **0** fraud or injection cases approved ([CI run](https://github.com/alessiogarifo92/invoice-agent/actions/runs/47067914294)) |
 
 Layer 1 runs on every push (`make eval-l1`); Layers 2 and 3 run on demand in CI, on a separate free API key. The demo's [How it's tested](https://invoice-agent-54f.pages.dev/evaluation) page shows the latest results the API has stored; a layer that has not been run against the live API reads "Not run" there.
 

@@ -5,84 +5,120 @@
       "name": "Mannoia Packaging Synthetica S.r.l.",
       "vat_id": "IT99552853588",
       "country": "IT",
-      "address": "Canale Palombi, 492, 31015 Sant'Eustachio, Italy"
+      "address": "Canale Palombi, 492, 31015 Sant'Eustachio, Italy",
+      "phone": "+39 02 5550 1847",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V002",
       "name": "Martin Office Supplies Synthetica GmbH",
       "vat_id": "DE992138761",
       "country": "DE",
-      "address": "Frankestraße 39/21, 77424 Chemnitz, Germany"
+      "address": "Frankestraße 39/21, 77424 Chemnitz, Germany",
+      "phone": "+49 30 5550 3694",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V003",
       "name": "Lacroix Fasteners Synthetica SARL",
       "vat_id": "FR99762737040",
       "country": "FR",
-      "address": "46, rue de Samson, 31545 Schmitt, France"
+      "address": "46, rue de Samson, 31545 Schmitt, France",
+      "phone": "+33 1 5550 5541",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V004",
       "name": "Escalona Cleaning Synthetica S.L.",
       "vat_id": "ES999187932",
       "country": "ES",
-      "address": "Acceso Zaira Agustí 91, 09683 Almería, Spain"
+      "address": "Acceso Zaira Agustí 91, 09683 Almería, Spain",
+      "phone": "+34 91 555 7388",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V005",
       "name": "Dennenberg IT Hardware Synthetica B.V.",
       "vat_id": "NL997340048B01",
       "country": "NL",
-      "address": "Aminadreef 0, 1362 AN West-Graftdijk, Netherlands"
+      "address": "Aminadreef 0, 1362 AN West-Graftdijk, Netherlands",
+      "phone": "+31 20 555 9235",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V006",
       "name": "Ubaldi Safety Equipment Synthetica S.r.l.",
       "vat_id": "IT99066209973",
       "country": "IT",
-      "address": "Vicolo Sagnelli, 93, 24061 Esterzili, Italy"
+      "address": "Vicolo Sagnelli, 93, 24061 Esterzili, Italy",
+      "phone": "+39 02 5550 1082",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V007",
       "name": "Stiffel Logistics Synthetica GmbH",
       "vat_id": "DE990764303",
       "country": "DE",
-      "address": "Constantin-Schulz-Platz 80, 11563 Hansestadttralsund, Germany"
+      "address": "Constantin-Schulz-Platz 80, 11563 Hansestadttralsund, Germany",
+      "phone": "+49 30 5550 2929",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V008",
       "name": "Reynaud Electrical Synthetica SARL",
       "vat_id": "FR99996268292",
       "country": "FR",
-      "address": "83, avenue André Dijoux, 38193 Lagarde-sur-Mer, France"
+      "address": "83, avenue André Dijoux, 38193 Lagarde-sur-Mer, France",
+      "phone": "+33 1 5550 4776",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V009",
       "name": "Posada Catering Synthetica S.L.",
       "vat_id": "ES997039099",
       "country": "ES",
-      "address": "Cañada Américo Marí 50, 34048 Córdoba, Spain"
+      "address": "Cañada Américo Marí 50, 34048 Córdoba, Spain",
+      "phone": "+34 91 555 6623",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V010",
       "name": "de Grote Lab Supplies Synthetica B.V.",
       "vat_id": "NL990753560B01",
       "country": "NL",
-      "address": "Keanohof 2, 8536SX Echt, Netherlands"
+      "address": "Keanohof 2, 8536SX Echt, Netherlands",
+      "phone": "+31 20 555 8470",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V011",
       "name": "Cutuli Printing Synthetica S.r.l.",
       "vat_id": "IT99148518211",
       "country": "IT",
-      "address": "Strada Bonolis, 7, 16158 San Miceli, Italy"
+      "address": "Strada Bonolis, 7, 16158 San Miceli, Italy",
+      "phone": "+39 02 5550 0317",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     },
     {
       "id": "V012",
       "name": "Wende Facility Services Synthetica GmbH",
       "vat_id": "DE995716513",
       "country": "DE",
-      "address": "Trubinstraße 332, 52773 Strausberg, Germany"
+      "address": "Trubinstraße 332, 52773 Strausberg, Germany",
+      "phone": "+49 30 5550 2164",
+      "phone_label": "Accounts receivable",
+      "phone_since": "2024-01-01"
     }
   ],
   "vendor_bank_accounts": [

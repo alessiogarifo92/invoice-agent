@@ -106,6 +106,8 @@ def test_master_data_is_read_only_and_processing_is_writable() -> None:
     for table in module.PROCESSING_TABLES:
         assert module.GRANTS[table] == ("SELECT", "INSERT", "UPDATE")
     assert module.GRANTS["skeleton_probe"] == ("SELECT", "INSERT")
+    # A logged bank-change call is never edited (#90).
+    assert module.GRANTS["bank_verifications"] == ("SELECT", "INSERT")
 
 
 def test_role_name_is_quoted_as_an_identifier() -> None:

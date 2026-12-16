@@ -7,6 +7,7 @@ import { api } from "../api";
 import { ApiError, userMessage } from "../api/client";
 import type { Action, Proposal } from "../api/types";
 import { useDemoToken } from "../composables/useDemoToken";
+import { approveHold } from "../lib/bank";
 import { ACTION_LABEL, ACTION_ORDER } from "../lib/status";
 import { ACCESS_RULE } from "../lib/stories";
 import TokenField from "./TokenField.vue";
@@ -33,11 +34,16 @@ const noteInput = ref<HTMLTextAreaElement | null>(null);
 const tokenField = ref<InstanceType<typeof TokenField> | null>(null);
 const noteId = useId();
 
+// The bank-change hold (#90): Approve stays a disabled choice until a call confirms it.
+const hold = computed(() => approveHold(props.proposal.bank_check));
+const held = (action: Action) => action === "approve" && hold.value !== null;
+
 const lowered = computed(
   () => selected.value !== null && ACTION_ORDER[selected.value] < ACTION_ORDER[props.proposal.final_action],
 );
 
 function choose(action: Action): void {
+  if (held(action)) return;
   selected.value = action;
   error.value = null;
   noteError.value = null;
@@ -97,16 +103,23 @@ async function submit(): Promise<void> {
         :key="action"
         type="button"
         class="choice"
-        :class="[`choice-${action}`, { selected: selected === action }]"
+        :class="[`choice-${action}`, { selected: selected === action, held: held(action) }]"
         :aria-pressed="selected === action"
+        :disabled="held(action)"
         :data-testid="`choose-${action}`"
         @click="choose(action)"
       >
         <span class="choice-top">
-          <span class="choice-word">{{ ACTION_LABEL[action] }}</span>
+          <span class="choice-word">{{ ACTION_LABEL[action] }}<template v-if="held(action)"> · {{ hold }}</template></span>
           <span v-if="proposal.final_action === action" class="choice-tag">Proposed</span>
         </span>
-        <span class="choice-hint">{{ HINTS[action] }}</span>
+        <span class="choice-hint">{{
+          held(action)
+            ? proposal.bank_check?.state === "denied"
+              ? "The vendor said they did not change bank."
+              : "Log the call to the vendor's record number first."
+            : HINTS[action]
+        }}</span>
       </button>
     </fieldset>
 
@@ -215,7 +228,16 @@ async function submit(): Promise<void> {
   font-size: 14px;
   line-height: 1.4;
 }
-.choice-approve .choice-word {
+.choice.held {
+  border-style: dashed;
+  border-color: var(--muted);
+  background: var(--ground);
+  cursor: not-allowed;
+}
+.choice.held .choice-word {
+  color: var(--muted);
+}
+.choice-approve:not(.held) .choice-word {
   color: var(--approve);
 }
 .choice-clarify .choice-word {
@@ -243,7 +265,7 @@ async function submit(): Promise<void> {
   background: var(--ground);
 }
 @media (hover: hover) and (pointer: fine) {
-  .choice:not(.selected):hover {
+  .choice:not(.selected, .held):hover {
     border-color: var(--muted);
   }
 }

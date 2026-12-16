@@ -381,6 +381,7 @@ export interface MockOptions {
   invoice?: Handler;
   proposal?: Handler;
   decision?: Handler;
+  bankCall?: Handler;
   upload?: Handler;
   audit?: Handler;
   pdf?: Handler;
@@ -447,6 +448,11 @@ export async function mockApi(p: Page, options: MockOptions = {}): Promise<Reque
       return found
         ? json(route, 200, found)
         : json(route, 409, { code: "not_ready", message: "no finished run" });
+    }
+    if (path.endsWith("/bank-verification")) {
+      return options.bankCall
+        ? options.bankCall(route, request)
+        : json(route, 500, { code: "unexpected", message: "no bank call mock" });
     }
     if (path.startsWith("/invoices/")) {
       if (options.invoice) return options.invoice(route, request);
