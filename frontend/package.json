@@ -1,7 +1,7 @@
 {
   "name": "invoice-agent-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -12,6 +12,7 @@
     "e2e": "playwright test --trace off"
   },
   "dependencies": {
+    "qrcode-generator": "2.0.4",
     "vue": "^3.5.0",
     "vue-router": "^4.6.5"
   },
@@ -22,6 +23,7 @@
     "eslint": "^9.15.0",
     "eslint-plugin-vue": "^9.31.0",
     "jsdom": "^25.0.1",
+    "jsqr": "1.4.0",
     "typescript": "~5.6.3",
     "typescript-eslint": "^8.15.0",
     "vite": "^5.4.11",

@@ -122,6 +122,11 @@ On the live service the agent's default model, `gemini-3.6-flash`, returned 503 
 - Evals unchanged: the floor stays Clarify; the hold is a review-time control.
 - Rollout on Render: the code deploys on merge; then run `db-setup` (migrate, role grants, master data with the phones). Until it runs, the new code reads columns the old schema lacks, so run it right after the deploy.
 
+### Amendment (#95, 2026-12-29): share the app, option B "row, then a full-screen QR"
+- The owner picked option B from three mockups (icon in the header, row in a page, card at the right moment): the least intrusive, and the QR is large enough to hold up to someone nearby. The app has no menu or settings page, so the row sits where the mockup draws it, at the top of "How it's tested".
+- The link is `location.origin` only, so no case id, query or demo token can leak into it, and a self-hosted copy or a preview shares its own address. Nothing in the backend or the authentication changes.
+- The QR is computed in the browser with `qrcode-generator` 2.0.4 (MIT, no dependencies), error correction M. `jsqr` 1.4.0 (Apache-2.0, no dependencies) is a dev dependency only: the tests decode the code, in unit tests from its shape and in Playwright from the pixels on screen.
+
 ## Phase 3 — Architecture
 
 Confirmed by the user on 2026-11-10, after one `architect` proposal and one `critic` review (cross-verification Mode A). The user accepted every recommendation below.

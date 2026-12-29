@@ -57,6 +57,7 @@ Action colours are never the only signal: every badge also carries its word (Blo
    - Call log: vertical timeline, 2px `rule` line, 12px dots in the outcome colour; each entry "Called +39 02 5550 1847 (record): no answer" with actor · time in mono 13 and the note in `muted`. Under it: "The number is fixed to the vendor record; it cannot be typed in."
    - After a decisive call the outcome buttons go; a band states the result ("Confirmed by phone: Approve is possible" on `approve-bg`, "Attempted fraud: the vendor did not change bank" on `block-bg`).
    - The decision panel reflects the hold: while open, Approve is a dashed, disabled choice "Approve · needs the call"; after a denial, "Approve · vendor denied the change". Clarify and Block stay active.
+11. **Share page** (#95, option B of the share mockups; canvas https://claude.ai/artifact/NMZkNr8K9cpKC8f5e37ep1): a row at the top of "How it's tested", 1px `accent` border, radius 12, at most 420px wide: the QR in small, "Share invoice-agent" (600), "QR code or link" in `muted` 13, chevron. It opens a full-screen modal on `accent` with white text: close at the top left, the app name (Space Grotesk 34, 28 on short windows), the QR in `ink` on a white 298px card with a 4-module quiet zone, "Point the camera at the code" and the address, then Share (white, `accent` text) over Copy link (outline). Without a native share sheet Share is not drawn and Copy link takes the white style. Result line above the buttons: "Link copied", or on failure the whole link is shown and selected. A phone on its side puts the code left and the rest right; on short windows the code shrinks first, so nothing scrolls.
 
 ## Motion
 | Token | Value | Applies to |
@@ -67,7 +68,7 @@ Action colours are never the only signal: every badge also carries its word (Blo
 | `ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | everything entering or changing |
 | `ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | drawer slide only (never while resizing: the width follows the pointer with no transition) |
 
-A case step's detail opens over `dur-move` (180ms, `ease-out`, height + opacity; 0 with reduced motion); nothing else in the trace moves. The verdict band's tint fades in from `ground` over `dur-move` (180ms, `ease-out`; 0 with reduced motion). Never animated: the inbox list on load, the verdict headline, amounts, the waking/budget banners. Nothing scales from 0. `prefers-reduced-motion`: durations drop to 0 except colour changes.
+A case step's detail opens over `dur-move` (180ms, `ease-out`, height + opacity; 0 with reduced motion); nothing else in the trace moves. The share page fades in over `dur-move` (180ms, `ease-out`; 0 with reduced motion). The verdict band's tint fades in from `ground` over `dur-move` (180ms, `ease-out`; 0 with reduced motion). Never animated: the inbox list on load, the verdict headline, amounts, the waking/budget banners. Nothing scales from 0. `prefers-reduced-motion`: durations drop to 0 except colour changes.
 
 ## States that every screen must show
 - Server waking up (Render free tier, ~30 s): status banner, content stays readable.
