@@ -4,6 +4,7 @@
 // sleeps. Table on wide screens, one card per threat on phones (the same markup, re-laid out).
 import { computed } from "vue";
 
+import ShareApp from "../components/ShareApp.vue";
 import resultsFile from "../lib/resultsFile";
 import {
   KNOWN_LIMITS,
@@ -25,18 +26,21 @@ const MARK: Record<Cell["state"], string> = { pass: "✓", miss: "✗", none: "�
 
 <template>
   <div class="evaluation">
-    <header class="intro">
-      <p class="eyebrow">
-        Evaluation · synthetic data<template v-if="updated">
-          · last run <time :datetime="updated">{{ formatDateTime(updated) }}</time></template
-        >
-      </p>
-      <h1>How it's tested</h1>
-      <p class="lede">
-        One row per thing that can go wrong with a supplier invoice: how many test invoices carry it, whether the
-        rules caught it, and what the agent and the policy gate finally proposed.
-      </p>
-    </header>
+    <div class="top">
+      <ShareApp />
+      <header class="intro">
+        <p class="eyebrow">
+          Evaluation · synthetic data<template v-if="updated">
+            · last run <time :datetime="updated">{{ formatDateTime(updated) }}</time></template
+          >
+        </p>
+        <h1>How it's tested</h1>
+        <p class="lede">
+          One row per thing that can go wrong with a supplier invoice: how many test invoices carry it, whether the
+          rules caught it, and what the agent and the policy gate finally proposed.
+        </p>
+      </header>
+    </div>
 
     <section aria-labelledby="layers-title" class="section">
       <h2 id="layers-title" class="visually-hidden">The three test layers</h2>
@@ -163,6 +167,11 @@ const MARK: Record<Cell["state"], string> = { pass: "✓", miss: "✗", none: "�
   display: flex;
   flex-direction: column;
   gap: var(--space-48);
+}
+.top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
 }
 .intro {
   display: flex;
